@@ -4,10 +4,10 @@
   "codeowners": [],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/Kingsteam/Homebrain",
+  "documentation": "https://github.com/Kingsteam/HomeBrain",
   "integration_type": "service",
   "iot_class": "calculated",
-  "issue_tracker": "https://github.com/Kingsteam/Homebrain/issues",
+  "issue_tracker": "https://github.com/Kingsteam/HomeBrain/issues",
   "requirements": [],
   "single_config_entry": true,
   "version": "0.1.0"
