@@ -1,0 +1,36 @@
+# HomeBrain: Hinweise für Claude
+
+Weltmodell des Hauses als Home-Assistant-Integration (`custom_components/homebrain`, Anzeigename **HomeBrain**, großes H und B). Beantwortet Fragen mit Ja/Nein, Sicherheit und Grund. **Schaltet nie etwas.** Besitzer ist kein Entwickler: Deutsch, einfache Sprache.
+
+## Stand
+0.1.0 (Zweig `phase-1-kern`): Regelwerk, Rechenkern, Binärsensoren, Dienst `homebrain.frage`, WebSocket-Befehle, Diagnose. Nur simuliert getestet.
+
+## Regeln
+- Skill `ha-erweiterung` gilt: nie gegen die echte Installation entwickeln oder testen; keine Geheimnisse, keine persönlichen Daten, keine echten Entitätsnamen im Repo (auch nicht in Tests); kein Pull Request ohne Auftrag; auf Zweigen arbeiten, CI grün, dann Fast-Forward nach `main`.
+- Hausspezifisches Regelwerk liegt **nicht** hier, sondern im privaten Repo `Kingsteam/haus-privat` (`homebrain/`). Konzept und Entscheidungen: Haus-Repo `projekte/lernendes-haus/`.
+- „Weiß nicht“ zählt nie als „Nein“ (Grundregel, Tests dafür nicht abschwächen).
+- Grenzen des Regelwerks nur in `const.py`.
+
+## Aufbau
+| Datei | Inhalt |
+|---|---|
+| `const.py` | Kennungen, Grenzen |
+| `regelwerk.py` | Datenklassen Frage, Hinweis, Bedingung, Regelwerk, `validate()` |
+| `engine.py` | Rechnung ohne HA: Punkte → Wahrscheinlichkeit, Hysterese, Mindestdauer, Sicherheit, Grund |
+| `core.py` | `HomeBrainKern`: Quellen abonnieren, neu rechnen, Zeitgeber für „seit mindestens“/Mindestdauer |
+| `binary_sensor.py` | eine Entität je Frage |
+| `sensor.py` | Diagnose (Rechenzeit, Version) |
+| `entity.py` | Geräte je Bereich |
+| `services.py` | Dienst `homebrain.frage` |
+| `websocket.py` | `homebrain/regelwerk/*`, `warum`, `inventar` |
+
+## Befehle
+```bash
+uv venv --python 3.13 ../venv-hb && . ../venv-hb/bin/activate
+uv pip install -r requirements_test.txt ruff
+ruff check . && ruff format --check . && python -m pytest -q
+```
+
+## Stolperfallen
+- Speichern des Regelwerks lädt den Eintrag neu (`async_schedule_reload`).
+- `pytest-homeassistant-custom-component` bestimmt die getestete HA-Version (0.13.316 → HA 2026.2.3).

@@ -1,0 +1,43 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up HomeBrain",
+        "description": "HomeBrain answers questions like “Is someone in the living room?” with yes/no, confidence and reason. It never switches anything. Questions and evidence come from the rule set."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "HomeBrain is already set up."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "rechenzeit": {
+        "name": "Computation time"
+      },
+      "regelwerk_version": {
+        "name": "Rule set version"
+      }
+    }
+  },
+  "exceptions": {
+    "nicht_geladen": {
+      "message": "HomeBrain is not loaded."
+    },
+    "frage_unbekannt": {
+      "message": "Question {frage} does not exist."
+    }
+  },
+  "services": {
+    "frage": {
+      "name": "Ask question",
+      "description": "Returns answer (yes/no), confidence, probability and reason of a question.",
+      "fields": {
+        "frage": {
+          "name": "Question",
+          "description": "ID of the question in the rule set."
+        }
+      }
+    }
+  }
+}

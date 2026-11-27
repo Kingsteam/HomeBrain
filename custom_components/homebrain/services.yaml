@@ -1,0 +1,7 @@
+frage:
+  fields:
+    frage:
+      required: true
+      example: mensch_wohnzimmer
+      selector:
+        text:

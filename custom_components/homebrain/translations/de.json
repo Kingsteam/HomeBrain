@@ -1,0 +1,32 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "HomeBrain einrichten",
+        "description": "HomeBrain beantwortet Fragen wie „Ist jemand im Wohnzimmer?“ mit Ja/Nein, Sicherheit und Grund. Es schaltet selbst nichts. Die Fragen und Hinweise kommen aus dem Regelwerk."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "HomeBrain ist schon eingerichtet."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "rechenzeit": { "name": "Rechenzeit" },
+      "regelwerk_version": { "name": "Regelwerk-Version" }
+    }
+  },
+  "exceptions": {
+    "nicht_geladen": { "message": "HomeBrain ist nicht geladen." },
+    "frage_unbekannt": { "message": "Die Frage {frage} gibt es nicht." }
+  },
+  "services": {
+    "frage": {
+      "name": "Frage stellen",
+      "description": "Liefert Antwort (Ja/Nein), Sicherheit, Wahrscheinlichkeit und Grund einer Frage.",
+      "fields": {
+        "frage": { "name": "Frage", "description": "Kennung der Frage aus dem Regelwerk." }
+      }
+    }
+  }
+}

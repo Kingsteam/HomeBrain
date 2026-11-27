@@ -1,0 +1,27 @@
+# HomeBrain: Aufbau (allgemein, ohne Hausdaten)
+
+## Ziel
+Eine Stelle, die alle Hinweise zusammenführt und Fragen über das Haus mit Ja/Nein, Sicherheit und Grund beantwortet. Automationen fragen nur noch diese Antworten, statt selbst zu raten. HomeBrain schaltet nichts.
+
+## Rechnung
+- Jede Frage hat einen **Startwert** in Punkten (0 = 50:50).
+- Jeder zutreffende **Hinweis** addiert seine Punkte (positiv = spricht für Ja).
+- Wahrscheinlichkeit = 1 / (1 + e^(-Punkte)), also -3 → 5 %, 0 → 50 %, +3 → 95 %.
+- **Hysterese:** von Nein zu Ja ab `kippen_ja` (Standard 60 %), von Ja zu Nein unter `kippen_nein` (40 %).
+- **Mindestdauer:** eine neue Antwort muss so lange anliegen.
+- **Weiß nicht:** Eine Quelle `unavailable`/`unknown` zählt nie als Nein. Sind weniger als `mindest_hinweise` Quellen bekannt, gilt `daten_ok: false`, die Antwort ist die `vorgabe_ohne_daten`, die Sicherheit 50 %.
+- **Sicherheit** = Wahrscheinlichkeit der gegebenen Antwort, mindestens 50 %.
+
+## Regelwerk (Daten, gespeichert in `.storage/homebrain.regelwerk`)
+- `fragen[]`: `id`, `name`, `beschreibung`, `bereich` (area_id oder leer = Haus), `startwert`, `kippen_ja`, `kippen_nein`, `mindestdauer_s`, `vorgabe_ohne_daten`, `mindest_hinweise`, `aktiv`.
+- `hinweise[]`: `id`, `frage`, `name`, `quelle` (entity_id), `bedingung` (`art`: `zustand_ist` | `zustand_nicht` | `zahl_ueber` | `zahl_unter`, `wert`, `seit_mindestens_s`), `punkte`, `aktiv`, `lernbar`, `herkunft`.
+- `version` steigt bei jedem Speichern; `geaendert_von`, `grund`.
+- Geprüft wird beim Speichern (Kennungen, Bezüge, Grenzen in `const.py`).
+
+## Schnittstellen
+- Entität je Frage: `binary_sensor.homebrain_<bereich>_<frage>`, Attribute `sicherheit`, `wahrscheinlichkeit`, `grund`, `daten_ok`, `seit`, `hinweise` (nicht im Recorder).
+- Dienst `homebrain.frage` (Antwort zurück).
+- WebSocket: `homebrain/regelwerk/get`, `…/pruefen`, `…/setzen` (nur Admin, lädt neu), `homebrain/warum`, `homebrain/inventar`.
+
+## Geplant
+Freie Formeln (Templates) als Baustein, weitere Bausteine (Vergleich zweier Werte, Änderung im Zeitraum, k von n, Zeit relativ), Zwischenzustände, Kontext mit Lebensdauer, Quellen aus Raumzonen (`raumzonen/1`, `hinweis/1`), Vorschläge (`vorschlag/1`, `rueckmeldung/1`), Labels und Inventar mit Nutzern, Oberfläche.
