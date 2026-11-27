@@ -32,5 +32,6 @@ ruff check . && ruff format --check . && python -m pytest -q
 ```
 
 ## Stolperfallen
+- Die HACS-Prüfung (`hacs/action`) läuft nur bei öffentlichen Repos; solange das Repo privat ist, prüft `validate.yml` nur hassfest. Der Marketplace installiert ebenfalls nur öffentliche Repos.
 - Speichern des Regelwerks lädt den Eintrag neu (`async_schedule_reload`).
 - `pytest-homeassistant-custom-component` bestimmt die getestete HA-Version (0.13.316 → HA 2026.2.3).
