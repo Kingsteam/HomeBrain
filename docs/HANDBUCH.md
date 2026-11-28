@@ -9,10 +9,10 @@ Am Anfang wird das Regelwerk als Datei gepflegt und über den WebSocket-Befehl `
 ## In Automationen nutzen
 ```yaml
 - condition: state
-  entity_id: binary_sensor.homebrain_wohnzimmer_mensch_im_wohnzimmer
+  entity_id: binary_sensor.homebrain_mensch_im_wohnzimmer
   state: "on"
 - condition: numeric_state      # optional: nur wenn ganz sicher
-  entity_id: binary_sensor.homebrain_wohnzimmer_mensch_im_wohnzimmer
+  entity_id: binary_sensor.homebrain_mensch_im_wohnzimmer
   attribute: sicherheit
   above: 80
 ```
@@ -21,6 +21,8 @@ Am Anfang wird das Regelwerk als Datei gepflegt und über den WebSocket-Befehl `
 Attribut `grund` (die drei stärksten Hinweise), ausführlich über den Dienst `homebrain.frage` oder `homebrain/warum`.
 
 ## Diagnose
-Gerät „HomeBrain Diagnose“: Rechenzeit der letzten Rechnung, Version des Regelwerks.
+Gerät „HomeBrain Diagnose“: längste Rechenzeit der letzten 5 Minuten, Version des Regelwerks (beide nur alle 5 Minuten aktualisiert).
 
-*Bildschirmfotos folgen mit der Oberfläche. Stand 0.1.0: nur mit simulierten Geräten getestet.*
+Feste Kennungen: je Frage `binary_sensor.homebrain_<kennung der frage>`, dazu `sensor.homebrain_rechenzeit` und `sensor.homebrain_regelwerk_version`.
+
+*Bildschirmfotos folgen mit der Oberfläche. Stand 0.1.1: nur mit simulierten Geräten getestet.*

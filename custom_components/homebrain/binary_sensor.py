@@ -10,7 +10,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import HomeBrainConfigEntry
-from .const import SIGNAL_FRAGE
+from .const import DOMAIN, SIGNAL_FRAGE
 from .core import HomeBrainKern
 from .entity import geraet_fuer_bereich
 from .regelwerk import Frage
@@ -37,6 +37,8 @@ class FrageSensor(BinarySensorEntity):
         self._kern = kern
         self._frage = frage
         self._attr_unique_id = f"{entry_id}_{frage.id}"
+        # Feste, klar erkennbare Kennung, unabhängig von Gerät und Name.
+        self.entity_id = f"binary_sensor.{DOMAIN}_{frage.id}"
         self._attr_name = frage.name
         self._attr_device_info = geraet_fuer_bereich(hass, entry_id, frage.bereich)
         self._attr_icon = "mdi:head-lightbulb-outline"

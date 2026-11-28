@@ -11,7 +11,7 @@ from custom_components.homebrain.const import DOMAIN
 
 from .conftest import beispiel_regelwerk
 
-ENT = "binary_sensor.homebrain_haus_mensch_in_raum_a"
+ENT = "binary_sensor.homebrain_mensch_raum_a"
 
 
 async def _zustaende(hass, radar="off", tier="off", bett="off"):
@@ -134,3 +134,14 @@ async def test_config_flow_eine_instanz(hass):
     assert res["type"] == "create_entry"
     res = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
     assert res["type"] == "abort"
+
+
+async def test_diagnose_nur_alle_5_minuten(hass, setup):
+    await _zustaende(hass)
+    await setup()
+    kern = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.kern
+    vorher = hass.states.get("sensor.homebrain_rechenzeit").last_updated
+    await _zustaende(hass, radar="on")
+    assert hass.states.get("sensor.homebrain_rechenzeit").last_updated == vorher
+    assert kern.rechenzeit_abholen() > 0
+    assert kern.rechenzeit_abholen() == 0  # beim Abholen zurückgesetzt

@@ -11,7 +11,6 @@ STORE_KEY: Final = "homebrain.regelwerk"
 STORE_VERSION: Final = 1
 
 SIGNAL_FRAGE: Final = "homebrain_frage_{}"
-SIGNAL_DIAGNOSE: Final = "homebrain_diagnose"
 
 # Grenzen des Regelwerks (siehe docs/KONZEPT.md, Abschnitt Obergrenzen)
 MAX_FRAGEN: Final = 60

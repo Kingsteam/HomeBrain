@@ -20,7 +20,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
-from .const import SIGNAL_DIAGNOSE, SIGNAL_FRAGE, UNBEKANNT
+from .const import SIGNAL_FRAGE, UNBEKANNT
 from .engine import Antwortzustand, Beitrag, Ergebnis, rechne
 from .regelwerk import Bedingung, Frage, Regelwerk
 
@@ -96,6 +96,7 @@ class HomeBrainKern:
         self.regelwerk = regelwerk
         self.stand: dict[str, FragenStand] = {}
         self.rechenzeit_ms: float = 0.0
+        self._rechenzeit_max_ms: float = 0.0
         self.rechnungen: int = 0
         self._abmelden: list[CALLBACK_TYPE] = []
         self._timer: dict[str, CALLBACK_TYPE] = {}
@@ -163,9 +164,14 @@ class HomeBrainKern:
             naechste = faellig if naechste is None else min(naechste, faellig)
         self._plane(frage_id, naechste)
         self.rechenzeit_ms = (time.perf_counter() - start) * 1000
+        self._rechenzeit_max_ms = max(self._rechenzeit_max_ms, self.rechenzeit_ms)
         self.rechnungen += 1
         async_dispatcher_send(self.hass, SIGNAL_FRAGE.format(frage_id))
-        async_dispatcher_send(self.hass, SIGNAL_DIAGNOSE)
+
+    def rechenzeit_abholen(self) -> float:
+        """Längste Rechenzeit seit dem letzten Abholen (für den Diagnose-Sensor)."""
+        wert, self._rechenzeit_max_ms = self._rechenzeit_max_ms, 0.0
+        return wert
 
     @callback
     def _plane(self, frage_id: str, sekunden: float | None) -> None:
