@@ -15,3 +15,5 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
+          # Nur für die Aufnahme in den öffentlichen Katalog nötig; Installation per eigenem Link geht ohne.
+          ignore: brands description topics license

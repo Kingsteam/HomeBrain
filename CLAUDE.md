@@ -32,7 +32,7 @@ ruff check . && ruff format --check . && python -m pytest -q
 ```
 
 ## Stolperfallen
-- Das Repo ist seit 28.11.2026 öffentlich (nötig für den Marketplace): nie Hausdaten, echte Entitätsnamen oder Geheimnisse hineinschreiben. `validate.yml` prüft hassfest und HACS.
+- Das Repo ist seit 28.11.2026 öffentlich (nötig für den Marketplace): nie Hausdaten, echte Entitätsnamen oder Geheimnisse hineinschreiben. `validate.yml` prüft hassfest und HACS (ohne die Katalog-Prüfungen brands, description, topics, license; eine Lizenz wählt Christian).
 - Feste Entitätskennungen `binary_sensor.homebrain_<frage>`, `sensor.homebrain_rechenzeit`, `sensor.homebrain_regelwerk_version`; nicht ändern, Automationen hängen daran.
 - Speichern des Regelwerks lädt den Eintrag neu (`async_schedule_reload`).
 - `pytest-homeassistant-custom-component` bestimmt die getestete HA-Version (0.13.316 → HA 2026.2.3).
