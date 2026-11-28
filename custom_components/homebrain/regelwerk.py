@@ -216,6 +216,8 @@ class Regelwerk:
     raeume: list[Raum] = field(default_factory=list)
     ortsfragen: list[Ortsfrage] = field(default_factory=list)
     orthinweise: list[OrtHinweis] = field(default_factory=list)
+    # Ereignis-Entitäten mit Attributen von_id/nach_id: „jemand ging von A nach B“
+    raumwechsel: list[str] = field(default_factory=list)
     geaendert_von: str = ""
     grund: str = ""
 
@@ -228,6 +230,7 @@ class Regelwerk:
             raeume=[Raum.from_dict(r) for r in data.get("raeume", [])],
             ortsfragen=[Ortsfrage.from_dict(o) for o in data.get("ortsfragen", [])],
             orthinweise=[OrtHinweis.from_dict(h) for h in data.get("orthinweise", [])],
+            raumwechsel=[str(r) for r in data.get("raumwechsel", [])],
             geaendert_von=str(data.get("geaendert_von", "")),
             grund=str(data.get("grund", "")),
         )
@@ -347,6 +350,9 @@ class Regelwerk:
             fehler.extend(_pruefe_bedingt(f"Ort-Hinweis {h.id!r}", Bedingt(h.name, h.quelle, h.bedingung)))
             if not PUNKTE_MIN <= h.punkte <= PUNKTE_MAX:
                 fehler.append(f"Ort-Hinweis {h.id!r}: punkte außerhalb {PUNKTE_MIN}-{PUNKTE_MAX}")
+        for q in self.raumwechsel:
+            if not _ENTITY.match(q):
+                fehler.append(f"Raumwechsel-Quelle {q!r} ist keine Entität")
         if len(self.hinweise) + len(self.orthinweise) > MAX_HINWEISE:
             fehler.append(f"Zu viele Hinweise zusammen (> {MAX_HINWEISE})")
         return fehler
@@ -356,6 +362,7 @@ class Regelwerk:
         q = {h.quelle for h in self.hinweise if h.aktiv}
         q |= {r.belegt for r in self.raeume}
         q |= {h.quelle for h in self.orthinweise if h.aktiv}
+        q |= set(self.raumwechsel)
         for o in self.ortsfragen:
             q |= {b.quelle for b in [*o.weg, *o.ausschluss_ausser]}
         return q

@@ -2,6 +2,10 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.2.1] - 2026-11-28
+### Neu
+- Raumwechsel als Quelle (`raumwechsel[]` im Regelwerk: Ereignis-Entitäten mit `von_id`/`nach_id`): Wer zuletzt im Raum „von“ war, wird im Raum „nach“ vermutet, auch wenn der neue Raum noch nichts meldet.
+
 ## [0.2.0] - 2026-11-28
 ### Neu
 - **Ortsfragen** („In welchem Raum ist …?“): Räume mit Belegt-Quelle und Nachbarn, Hinweise je Raum, Gedächtnis mit Halbwertszeit, Ausschluss (ein anderes Wesen ist allein im Raum), Weg-Bedingungen. Je Ortsfrage ein Sensor `sensor.homebrain_<kennung>` (Raum, `weg` oder `unbekannt`), der nach einem Neustart den letzten Raum wiederherstellt.

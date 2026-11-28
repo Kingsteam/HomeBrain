@@ -25,6 +25,7 @@ So rechnet HomeBrain:
 - **Hinweise je Raum** (z. B. Kamera sieht Person/Tier) geben Punkte.
 - **Gedächtnis:** Wer zuletzt in einem Raum gesehen wurde, bleibt dort, bis ein anderer Raum deutlich mehr spricht. Das verblasst mit der Halbwertszeit der Ortsfrage. Nach einem Neustart gilt der zuletzt angezeigte Raum.
 - **Ausschluss:** Ist ein anderes Wesen (frühere Ortsfrage) sicher in einem Raum und meldet dessen Belegt-Quelle im Attribut `personen` höchstens 1, gibt der Raum hier Minuspunkte. Eine „außer“-Bedingung (z. B. Besuch da) hebt das auf.
+- **Raumwechsel:** Meldet eine Quelle „von A nach B“ (Ereignis mit `von_id`, `nach_id`), zieht das Gedächtnis von A nach B mit.
 - **Weg:** Trifft eine Weg-Bedingung zu (z. B. Telefon nicht daheim), ist die Antwort `weg`.
 - Ist kein Raum deutlich vorne, sagt HomeBrain `unbekannt`, nie einfach irgendeinen Raum.
 
@@ -45,4 +46,4 @@ Gerät „HomeBrain Diagnose“: längste Rechenzeit der letzten 5 Minuten, Vers
 
 Feste Kennungen: je Frage `binary_sensor.homebrain_<kennung der frage>`, je Ortsfrage `sensor.homebrain_<kennung>`, dazu `sensor.homebrain_rechenzeit` und `sensor.homebrain_regelwerk_version`.
 
-*Bildschirmfotos folgen mit der Oberfläche. Stand 0.2.0: nur mit simulierten Geräten getestet.*
+*Bildschirmfotos folgen mit der Oberfläche. Stand 0.2.1: nur mit simulierten Geräten getestet.*

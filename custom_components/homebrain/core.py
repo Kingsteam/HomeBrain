@@ -25,11 +25,14 @@ from homeassistant.helpers.event import (
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    ATTR_NACH,
     ATTR_PERSONEN,
+    ATTR_VON,
     ORT_AUSSCHLUSS_AB,
     ORT_GEDAECHTNIS_PUNKTE,
     ORT_TAKT_S,
     ORT_UNBEKANNT,
+    ORT_WECHSEL_PUNKTE,
     ORT_WEG,
     SIGNAL_FRAGE,
     UNBEKANNT,
@@ -181,6 +184,7 @@ class HomeBrainKern:
             self.orte[o.id] = OrtStand(o, zustand, leer, Gedaechtnis(), self._raum_namen)
         if self.orte:
             self._ort_quellen |= {r.belegt for r in self.regelwerk.raeume}
+            self._ort_quellen |= set(self.regelwerk.raumwechsel)
             self._rechne_orte(jetzt, start=True)
             self._abmelden.append(
                 async_track_time_interval(self.hass, self._ort_takt, timedelta(seconds=ORT_TAKT_S))
@@ -204,7 +208,24 @@ class HomeBrainKern:
         for frage_id in self._fragen_je_quelle.get(event.data["entity_id"], ()):
             self.async_neu_rechnen(frage_id)
         if event.data["entity_id"] in self._ort_quellen:
+            if event.data["entity_id"] in self.regelwerk.raumwechsel:
+                self._raumwechsel(event.data.get("old_state"), event.data.get("new_state"))
             self.async_orte_neu_rechnen()
+
+    def _raumwechsel(self, alt: State | None, neu: State | None) -> None:
+        """Ein gemeldeter Weg von A nach B: wer zuletzt in A war, ist jetzt vermutlich in B."""
+        if neu is None or str(neu.state).lower() in UNBEKANNT:
+            return
+        if alt is not None and alt.state == neu.state:
+            return  # nur Attribute geändert, kein neues Ereignis
+        von, nach = neu.attributes.get(ATTR_VON), neu.attributes.get(ATTR_NACH)
+        if not von or nach not in self._raum_namen:
+            return
+        jetzt = dt_util.utcnow()
+        for stand in self.orte.values():
+            g = stand.gedaechtnis
+            if stand.antwort == von or (g.raum == von and stand.antwort == ORT_UNBEKANNT):
+                g.merke(nach, jetzt, ORT_WECHSEL_PUNKTE)
 
     @callback
     def _ort_takt(self, _now: datetime) -> None:
@@ -272,14 +293,15 @@ class HomeBrainKern:
                             besetzt[a.antwort] = sicher
             e = rechne_ort(lage, hinweise, stand.gedaechtnis, jetzt, o.halbwertszeit_s, weg_grund, besetzt)
             stand.ergebnis = e
-            stand.zustand.aktualisiere(e, jetzt, 0.0 if start else o.mindestdauer_s)
+            gewechselt = stand.zustand.aktualisiere(e, jetzt, 0.0 if start else o.mindestdauer_s)
             frueher(stand.zustand.faellig_in(jetzt, o.mindestdauer_s))
             a = stand.antwort
+            g = stand.gedaechtnis
             if a == ORT_WEG:
                 stand.gedaechtnis = Gedaechtnis()
-            elif a in belegt and (belegt[a] or stand.gedaechtnis.raum != a):
-                # gesehen (oder gerade neu hier): frisch merken, eine Bestätigung nicht abschwächen
-                g = stand.gedaechtnis
+            elif a in belegt and (gewechselt or g.raum is None or (g.raum == a and belegt[a])):
+                # neu hier oder hier gesehen: frisch merken, eine Bestätigung nicht abschwächen.
+                # Zeigt das Gedächtnis schon woanders hin (gemeldeter Raumwechsel), nicht zurücksetzen.
                 rest = g.wert(jetzt, o.halbwertszeit_s) if g.raum == a else 0.0
                 g.merke(a, jetzt, max(ORT_GEDAECHTNIS_PUNKTE, rest))
             async_dispatcher_send(self.hass, SIGNAL_FRAGE.format(o.id))

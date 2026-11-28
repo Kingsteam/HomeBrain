@@ -178,3 +178,23 @@ async def test_frage_dienst_und_inventar_kennen_ortsfragen(hass, setup, hass_ws_
     await client.send_json_auto_id({"type": "homebrain/inventar"})
     res = await client.receive_json()
     assert {i["frage"] for i in res["result"]} == {"mensch_raum_a", "person_raum", "tier_raum"}
+
+
+async def test_raumwechsel_zieht_das_gedaechtnis_mit(hass, setup):
+    rw = regelwerk_mit_orten()
+    rw["raumwechsel"] = ["event.raumwechsel"]
+    hass.states.async_set(
+        "event.raumwechsel", "2026-01-01T10:00:00+00:00", {"von_id": "raum_x", "nach_id": "raum_a"}
+    )
+    await _setze(hass, a="on")
+    await setup(rw)
+    assert hass.states.get(PERSON).state == "raum_a"
+    # Person geht nach B; das Radar in A hängt noch nach, B meldet noch nichts
+    hass.states.async_set(
+        "event.raumwechsel", "2026-01-01T10:05:00+00:00", {"von_id": "raum_a", "nach_id": "raum_b"}
+    )
+    await hass.async_block_till_done()
+    await _setze(hass, a="off", b="off")
+    st = hass.states.get(PERSON)
+    assert st.state == "raum_b"
+    assert st.attributes["zuletzt_gesehen"] == "raum_b"

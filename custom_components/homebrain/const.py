@@ -44,3 +44,6 @@ ORT_WECHSEL_ABSTAND: Final = 0.15  # so viel muss ein neuer Raum vorne liegen
 ORT_TAKT_S: Final = 60  # Nachrechnen, weil das Gedächtnis mit der Zeit nachlässt
 MAX_RUECKMELDUNGEN: Final = 500
 STORE_KEY_RUECKMELDUNGEN: Final = "homebrain.rueckmeldungen"
+ORT_WECHSEL_PUNKTE: Final = 3.0  # Raumwechsel gemeldet: das Gedächtnis zieht mit
+ATTR_VON: Final = "von_id"  # Attribute einer Raumwechsel-Quelle (Ereignis-Entität)
+ATTR_NACH: Final = "nach_id"
