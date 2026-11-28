@@ -12,20 +12,48 @@
   },
   "entity": {
     "sensor": {
-      "rechenzeit": { "name": "Rechenzeit" },
-      "regelwerk_version": { "name": "Regelwerk-Version" }
+      "rechenzeit": {
+        "name": "Rechenzeit"
+      },
+      "regelwerk_version": {
+        "name": "Regelwerk-Version"
+      }
     }
   },
   "exceptions": {
-    "nicht_geladen": { "message": "HomeBrain ist nicht geladen." },
-    "frage_unbekannt": { "message": "Die Frage {frage} gibt es nicht." }
+    "nicht_geladen": {
+      "message": "HomeBrain ist nicht geladen."
+    },
+    "frage_unbekannt": {
+      "message": "Die Frage {frage} gibt es nicht."
+    },
+    "ort_unbekannt": {
+      "message": "Die Ortsfrage {ortsfrage} oder den Raum {raum} gibt es nicht."
+    }
   },
   "services": {
     "frage": {
       "name": "Frage stellen",
       "description": "Liefert Antwort (Ja/Nein), Sicherheit, Wahrscheinlichkeit und Grund einer Frage.",
       "fields": {
-        "frage": { "name": "Frage", "description": "Kennung der Frage aus dem Regelwerk." }
+        "frage": {
+          "name": "Frage",
+          "description": "Kennung der Frage aus dem Regelwerk."
+        }
+      }
+    },
+    "ort_melden": {
+      "name": "Ort melden",
+      "description": "Rückmeldung: Mensch oder Tier der Ortsfrage ist gerade in diesem Raum (oder „weg“). HomeBrain merkt es sich und lernt daraus.",
+      "fields": {
+        "ortsfrage": {
+          "name": "Ortsfrage",
+          "description": "Kennung der Ortsfrage aus dem Regelwerk."
+        },
+        "raum": {
+          "name": "Raum",
+          "description": "Bereichs-Kennung des Raums oder „weg“."
+        }
       }
     }
   }

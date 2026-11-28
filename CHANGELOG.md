@@ -2,6 +2,12 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.2.0] - 2026-11-28
+### Neu
+- **Ortsfragen** („In welchem Raum ist …?“): Räume mit Belegt-Quelle und Nachbarn, Hinweise je Raum, Gedächtnis mit Halbwertszeit, Ausschluss (ein anderes Wesen ist allein im Raum), Weg-Bedingungen. Je Ortsfrage ein Sensor `sensor.homebrain_<kennung>` (Raum, `weg` oder `unbekannt`), der nach einem Neustart den letzten Raum wiederherstellt.
+- Dienst `homebrain.ort_melden`: Rückmeldung „ist gerade in diesem Raum“, wird als starker Hinweis genutzt und mitgeschrieben (`homebrain/rueckmeldungen`), mit Trefferzählung je Ortsfrage.
+- `homebrain/regelwerk/pruefen` meldet jetzt alle unbekannten Quellen, auch die der Ortsfragen.
+
 ## [0.1.1] - 2026-11-28
 ### Geändert
 - Jede Frage hat die feste Kennung `binary_sensor.homebrain_<frage>` (vorher aus Bereich und Name gebildet), die Diagnose `sensor.homebrain_rechenzeit` und `sensor.homebrain_regelwerk_version`, damit sie sich nicht mit vorhandenen Entitäten verwechseln lässt.

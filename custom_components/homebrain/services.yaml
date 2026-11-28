@@ -5,3 +5,16 @@ frage:
       example: mensch_wohnzimmer
       selector:
         text:
+
+ort_melden:
+  fields:
+    ortsfrage:
+      required: true
+      example: person_a_raum
+      selector:
+        text:
+    raum:
+      required: true
+      example: wohnzimmer
+      selector:
+        area:

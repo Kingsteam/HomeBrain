@@ -26,6 +26,9 @@
     },
     "frage_unbekannt": {
       "message": "Question {frage} does not exist."
+    },
+    "ort_unbekannt": {
+      "message": "Unknown location question {ortsfrage} or room {raum}."
     }
   },
   "services": {
@@ -36,6 +39,20 @@
         "frage": {
           "name": "Question",
           "description": "ID of the question in the rule set."
+        }
+      }
+    },
+    "ort_melden": {
+      "name": "Report location",
+      "description": "Feedback: the person or animal of a location question is in this room right now (or 'weg' = away). HomeBrain remembers it and learns from it.",
+      "fields": {
+        "ortsfrage": {
+          "name": "Location question",
+          "description": "ID of the location question in the rule set."
+        },
+        "raum": {
+          "name": "Room",
+          "description": "Area ID of the room, or 'weg'."
         }
       }
     }

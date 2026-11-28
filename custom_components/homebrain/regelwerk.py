@@ -14,7 +14,12 @@ from .const import (
     BEDINGUNGEN,
     MAX_FRAGEN,
     MAX_HINWEISE,
+    MAX_ORTSFRAGEN,
+    MAX_RAEUME,
     MINDESTDAUER_MAX_S,
+    ORT_ARTEN,
+    ORT_UNBEKANNT,
+    ORT_WEG,
     PUNKTE_MAX,
     PUNKTE_MIN,
     SEIT_MINDESTENS_MAX_S,
@@ -104,12 +109,113 @@ class Hinweis:
 
 
 @dataclass
+class Raum:
+    """Ein Raum für Ortsfragen: wo er belegt gemeldet wird und wer Nachbar ist."""
+
+    id: str  # area_id von Home Assistant
+    name: str
+    belegt: str  # entity_id, „on“ = belegt; optionales Attribut „personen“
+    nachbarn: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Raum:
+        return cls(
+            id=str(data["id"]),
+            name=str(data.get("name") or data["id"]),
+            belegt=str(data["belegt"]),
+            nachbarn=[str(n) for n in data.get("nachbarn", [])],
+        )
+
+
+@dataclass
+class Bedingt:
+    """Eine Quelle mit Bedingung, z. B. „Telefon nicht daheim seit 2 Minuten“."""
+
+    name: str
+    quelle: str
+    bedingung: Bedingung
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Bedingt:
+        return cls(
+            name=str(data.get("name") or data["quelle"]),
+            quelle=str(data["quelle"]),
+            bedingung=Bedingung.from_dict(data["bedingung"]),
+        )
+
+
+@dataclass
+class Ortsfrage:
+    """„In welchem Raum ist …?“ Antwort: Raum, „weg“ oder „unbekannt“."""
+
+    id: str
+    name: str
+    art: str = "person"  # person | tier
+    beschreibung: str = ""
+    weg: list[Bedingt] = field(default_factory=list)  # trifft eine zu → „weg“
+    # Frühere Ortsfragen: deren Raum gibt hier Minuspunkte (dort ist schon jemand).
+    ausschluss: list[str] = field(default_factory=list)
+    # Trifft eine zu, gilt kein Ausschluss (z. B. Besuch da).
+    ausschluss_ausser: list[Bedingt] = field(default_factory=list)
+    halbwertszeit_s: float = 1800.0  # so schnell verblasst „zuletzt hier“
+    mindestdauer_s: float = 5.0
+    aktiv: bool = True
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Ortsfrage:
+        return cls(
+            id=str(data["id"]),
+            name=str(data.get("name") or data["id"]),
+            art=str(data.get("art", "person")),
+            beschreibung=str(data.get("beschreibung", "")),
+            weg=[Bedingt.from_dict(b) for b in data.get("weg", [])],
+            ausschluss=[str(a) for a in data.get("ausschluss", [])],
+            ausschluss_ausser=[Bedingt.from_dict(b) for b in data.get("ausschluss_ausser", [])],
+            halbwertszeit_s=float(data.get("halbwertszeit_s", 1800.0)),
+            mindestdauer_s=float(data.get("mindestdauer_s", 5.0)),
+            aktiv=bool(data.get("aktiv", True)),
+        )
+
+
+@dataclass
+class OrtHinweis:
+    """Eine Beobachtung, die Punkte für „Wesen ist in diesem Raum“ gibt."""
+
+    id: str
+    ortsfrage: str
+    raum: str
+    name: str
+    quelle: str
+    bedingung: Bedingung
+    punkte: float
+    aktiv: bool = True
+    herkunft: str = "von Hand"
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> OrtHinweis:
+        return cls(
+            id=str(data["id"]),
+            ortsfrage=str(data["ortsfrage"]),
+            raum=str(data["raum"]),
+            name=str(data.get("name") or data["id"]),
+            quelle=str(data["quelle"]),
+            bedingung=Bedingung.from_dict(data["bedingung"]),
+            punkte=float(data["punkte"]),
+            aktiv=bool(data.get("aktiv", True)),
+            herkunft=str(data.get("herkunft", "von Hand")),
+        )
+
+
+@dataclass
 class Regelwerk:
     """Alle Fragen und Hinweise, mit Versionsnummer."""
 
     version: int = 0
     fragen: list[Frage] = field(default_factory=list)
     hinweise: list[Hinweis] = field(default_factory=list)
+    raeume: list[Raum] = field(default_factory=list)
+    ortsfragen: list[Ortsfrage] = field(default_factory=list)
+    orthinweise: list[OrtHinweis] = field(default_factory=list)
     geaendert_von: str = ""
     grund: str = ""
 
@@ -119,9 +225,18 @@ class Regelwerk:
             version=int(data.get("version", 0)),
             fragen=[Frage.from_dict(f) for f in data.get("fragen", [])],
             hinweise=[Hinweis.from_dict(h) for h in data.get("hinweise", [])],
+            raeume=[Raum.from_dict(r) for r in data.get("raeume", [])],
+            ortsfragen=[Ortsfrage.from_dict(o) for o in data.get("ortsfragen", [])],
+            orthinweise=[OrtHinweis.from_dict(h) for h in data.get("orthinweise", [])],
             geaendert_von=str(data.get("geaendert_von", "")),
             grund=str(data.get("grund", "")),
         )
+
+    def ortsfrage(self, ortsfrage_id: str) -> Ortsfrage | None:
+        return next((o for o in self.ortsfragen if o.id == ortsfrage_id), None)
+
+    def orthinweise_fuer(self, ortsfrage_id: str) -> list[OrtHinweis]:
+        return [h for h in self.orthinweise if h.ortsfrage == ortsfrage_id and h.aktiv]
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -176,4 +291,87 @@ class Regelwerk:
                 fehler.append(f"Hinweis {h.id!r}: seit_mindestens_s außerhalb 0-{SEIT_MINDESTENS_MAX_S}")
             if not PUNKTE_MIN <= h.punkte <= PUNKTE_MAX:
                 fehler.append(f"Hinweis {h.id!r}: punkte außerhalb {PUNKTE_MIN}-{PUNKTE_MAX}")
+        fehler.extend(self._validate_orte(ids, hids))
         return fehler
+
+    def _validate_orte(self, frage_ids: set[str], hinweis_ids: set[str]) -> list[str]:
+        fehler: list[str] = []
+        if len(self.raeume) > MAX_RAEUME:
+            fehler.append(f"Zu viele Räume ({len(self.raeume)} > {MAX_RAEUME})")
+        if len(self.ortsfragen) > MAX_ORTSFRAGEN:
+            fehler.append(f"Zu viele Ortsfragen ({len(self.ortsfragen)} > {MAX_ORTSFRAGEN})")
+        rids: set[str] = set()
+        for r in self.raeume:
+            if not _ID.match(r.id) or r.id in (ORT_WEG, ORT_UNBEKANNT):
+                fehler.append(f"Raum {r.id!r}: Kennung nur a-z, 0-9, _ (2-50 Zeichen), nicht weg/unbekannt")
+            if r.id in rids:
+                fehler.append(f"Raum {r.id!r}: Kennung doppelt")
+            rids.add(r.id)
+            if not _ENTITY.match(r.belegt):
+                fehler.append(f"Raum {r.id!r}: belegt {r.belegt!r} ist keine Entität")
+        for r in self.raeume:
+            for n in r.nachbarn:
+                if n not in rids:
+                    fehler.append(f"Raum {r.id!r}: Nachbar {n!r} gibt es nicht")
+        oids: list[str] = []
+        for o in self.ortsfragen:
+            if not _ID.match(o.id):
+                fehler.append(f"Ortsfrage {o.id!r}: Kennung nur a-z, 0-9, _ (2-50 Zeichen)")
+            if o.id in oids or o.id in frage_ids:
+                fehler.append(f"Ortsfrage {o.id!r}: Kennung doppelt")
+            if o.art not in ORT_ARTEN:
+                fehler.append(f"Ortsfrage {o.id!r}: art muss person oder tier sein")
+            for a in o.ausschluss:
+                if a not in oids:
+                    fehler.append(f"Ortsfrage {o.id!r}: Ausschluss {a!r} muss eine frühere Ortsfrage sein")
+            if not 60 <= o.halbwertszeit_s <= SEIT_MINDESTENS_MAX_S:
+                fehler.append(f"Ortsfrage {o.id!r}: halbwertszeit_s außerhalb 60-{SEIT_MINDESTENS_MAX_S}")
+            if not 0 <= o.mindestdauer_s <= MINDESTDAUER_MAX_S:
+                fehler.append(f"Ortsfrage {o.id!r}: mindestdauer_s außerhalb 0-{MINDESTDAUER_MAX_S}")
+            for b in [*o.weg, *o.ausschluss_ausser]:
+                fehler.extend(_pruefe_bedingt(f"Ortsfrage {o.id!r}", b))
+            oids.append(o.id)
+        if self.ortsfragen and not self.raeume:
+            fehler.append("Ortsfragen brauchen mindestens einen Raum")
+        ohids: set[str] = set(hinweis_ids)
+        for h in self.orthinweise:
+            if not _ID.match(h.id):
+                fehler.append(f"Ort-Hinweis {h.id!r}: Kennung nur a-z, 0-9, _ (2-50 Zeichen)")
+            if h.id in ohids:
+                fehler.append(f"Ort-Hinweis {h.id!r}: Kennung doppelt")
+            ohids.add(h.id)
+            if h.ortsfrage not in oids:
+                fehler.append(f"Ort-Hinweis {h.id!r}: Ortsfrage {h.ortsfrage!r} gibt es nicht")
+            if h.raum not in rids:
+                fehler.append(f"Ort-Hinweis {h.id!r}: Raum {h.raum!r} gibt es nicht")
+            fehler.extend(_pruefe_bedingt(f"Ort-Hinweis {h.id!r}", Bedingt(h.name, h.quelle, h.bedingung)))
+            if not PUNKTE_MIN <= h.punkte <= PUNKTE_MAX:
+                fehler.append(f"Ort-Hinweis {h.id!r}: punkte außerhalb {PUNKTE_MIN}-{PUNKTE_MAX}")
+        if len(self.hinweise) + len(self.orthinweise) > MAX_HINWEISE:
+            fehler.append(f"Zu viele Hinweise zusammen (> {MAX_HINWEISE})")
+        return fehler
+
+    def quellen(self) -> set[str]:
+        """Alle Entitäten, die das Regelwerk liest."""
+        q = {h.quelle for h in self.hinweise if h.aktiv}
+        q |= {r.belegt for r in self.raeume}
+        q |= {h.quelle for h in self.orthinweise if h.aktiv}
+        for o in self.ortsfragen:
+            q |= {b.quelle for b in [*o.weg, *o.ausschluss_ausser]}
+        return q
+
+
+def _pruefe_bedingt(wo: str, b: Bedingt) -> list[str]:
+    fehler: list[str] = []
+    if not _ENTITY.match(b.quelle):
+        fehler.append(f"{wo}: Quelle {b.quelle!r} ist keine Entität")
+    if b.bedingung.art not in BEDINGUNGEN:
+        fehler.append(f"{wo}: Bedingung {b.bedingung.art!r} unbekannt")
+    elif b.bedingung.art in ("zahl_ueber", "zahl_unter"):
+        try:
+            float(b.bedingung.wert)
+        except (TypeError, ValueError):
+            fehler.append(f"{wo}: Wert muss eine Zahl sein")
+    if not 0 <= b.bedingung.seit_mindestens_s <= SEIT_MINDESTENS_MAX_S:
+        fehler.append(f"{wo}: seit_mindestens_s außerhalb 0-{SEIT_MINDESTENS_MAX_S}")
+    return fehler

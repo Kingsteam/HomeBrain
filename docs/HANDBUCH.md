@@ -17,12 +17,32 @@ Am Anfang wird das Regelwerk als Datei gepflegt und über den WebSocket-Befehl `
   above: 80
 ```
 
+## Ortsfragen: In welchem Raum ist …? (ab 0.2)
+Neben Ja/Nein-Fragen kennt das Regelwerk **Ortsfragen**, z. B. „In welchem Raum ist Person A?“ oder „… das Tier?“. Je Ortsfrage gibt es einen Sensor `sensor.homebrain_<kennung>` mit dem Zustand **Raum-Kennung** (Bereich von Home Assistant), `weg` oder `unbekannt`. Attribute: `raum_name`, `sicherheit` (in 5-%-Schritten), `grund`, `seit`, `zuletzt_gesehen`, `kandidaten` (die drei wahrscheinlichsten Räume), `rueckmeldungen`, `treffer`.
+
+So rechnet HomeBrain:
+- Jeder Raum hat eine **Belegt-Quelle** (z. B. ein Präsenzsensor). Belegt gibt Punkte, frei nur wenig Minuspunkte (Schlafende sieht ein Radar oft nicht).
+- **Hinweise je Raum** (z. B. Kamera sieht Person/Tier) geben Punkte.
+- **Gedächtnis:** Wer zuletzt in einem Raum gesehen wurde, bleibt dort, bis ein anderer Raum deutlich mehr spricht. Das verblasst mit der Halbwertszeit der Ortsfrage. Nach einem Neustart gilt der zuletzt angezeigte Raum.
+- **Ausschluss:** Ist ein anderes Wesen (frühere Ortsfrage) sicher in einem Raum und meldet dessen Belegt-Quelle im Attribut `personen` höchstens 1, gibt der Raum hier Minuspunkte. Eine „außer“-Bedingung (z. B. Besuch da) hebt das auf.
+- **Weg:** Trifft eine Weg-Bedingung zu (z. B. Telefon nicht daheim), ist die Antwort `weg`.
+- Ist kein Raum deutlich vorne, sagt HomeBrain `unbekannt`, nie einfach irgendeinen Raum.
+
+```yaml
+- condition: state
+  entity_id: sensor.homebrain_person_a_raum
+  state: wohnzimmer
+```
+
+### Rückmeldung: „Ich bin im Studio“
+Dienst `homebrain.ort_melden` mit `ortsfrage` und `raum` (oder `weg`). HomeBrain merkt sich die Bestätigung als starken Hinweis und schreibt sie mit seiner Vermutung zu diesem Zeitpunkt mit (bis 500 Einträge, `homebrain/rueckmeldungen`). Daraus entstehen später Vorschläge für bessere Punkte; geändert wird das Regelwerk nur von Hand.
+
 ## Warum?
 Attribut `grund` (die drei stärksten Hinweise), ausführlich über den Dienst `homebrain.frage` oder `homebrain/warum`.
 
 ## Diagnose
 Gerät „HomeBrain Diagnose“: längste Rechenzeit der letzten 5 Minuten, Version des Regelwerks (beide nur alle 5 Minuten aktualisiert).
 
-Feste Kennungen: je Frage `binary_sensor.homebrain_<kennung der frage>`, dazu `sensor.homebrain_rechenzeit` und `sensor.homebrain_regelwerk_version`.
+Feste Kennungen: je Frage `binary_sensor.homebrain_<kennung der frage>`, je Ortsfrage `sensor.homebrain_<kennung>`, dazu `sensor.homebrain_rechenzeit` und `sensor.homebrain_regelwerk_version`.
 
-*Bildschirmfotos folgen mit der Oberfläche. Stand 0.1.1: nur mit simulierten Geräten getestet.*
+*Bildschirmfotos folgen mit der Oberfläche. Stand 0.2.0: nur mit simulierten Geräten getestet.*

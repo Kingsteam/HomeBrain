@@ -6,14 +6,15 @@ und Grund. Schaltet selbst nichts.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN, STORE_KEY, STORE_VERSION
+from .const import DOMAIN, MAX_RUECKMELDUNGEN, STORE_KEY, STORE_KEY_RUECKMELDUNGEN, STORE_VERSION
 from .core import HomeBrainKern
 from .regelwerk import Regelwerk
 from .services import async_setup_services
@@ -28,6 +29,14 @@ class HomeBrainDaten:
 
     kern: HomeBrainKern
     store: Store
+    rueckmeldungen_store: Store | None = None
+    rueckmeldungen: list[dict[str, Any]] = field(default_factory=list)
+
+    def rueckmeldung_merken(self, eintrag: dict[str, Any]) -> None:
+        self.rueckmeldungen.append(eintrag)
+        del self.rueckmeldungen[:-MAX_RUECKMELDUNGEN]
+        if self.rueckmeldungen_store is not None:
+            self.rueckmeldungen_store.async_delay_save(lambda: self.rueckmeldungen, 10)
 
 
 type HomeBrainConfigEntry = ConfigEntry[HomeBrainDaten]
@@ -41,9 +50,15 @@ async def async_lade_regelwerk(store: Store) -> Regelwerk:
 async def async_setup_entry(hass: HomeAssistant, entry: HomeBrainConfigEntry) -> bool:
     store: Store = Store(hass, STORE_VERSION, STORE_KEY)
     regelwerk = await async_lade_regelwerk(store)
+    rm_store: Store = Store(hass, STORE_VERSION, STORE_KEY_RUECKMELDUNGEN)
+    rueckmeldungen = await rm_store.async_load() or []
     kern = HomeBrainKern(hass, regelwerk)
     kern.async_start()
-    entry.runtime_data = HomeBrainDaten(kern=kern, store=store)
+    for r in rueckmeldungen:
+        if stand := kern.orte.get(r.get("ortsfrage", "")):
+            stand.meldungen += 1
+            stand.treffer += int(r.get("vermutung") == r.get("richtig"))
+    entry.runtime_data = HomeBrainDaten(kern, store, rm_store, rueckmeldungen)
     async_setup_services(hass)
     async_setup_websocket(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

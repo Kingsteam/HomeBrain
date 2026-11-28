@@ -18,7 +18,14 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
     if hass.data.get(_REGISTRIERT):
         return
     hass.data[_REGISTRIERT] = True
-    for handler in (ws_regelwerk_get, ws_regelwerk_pruefen, ws_regelwerk_setzen, ws_warum, ws_inventar):
+    for handler in (
+        ws_regelwerk_get,
+        ws_regelwerk_pruefen,
+        ws_regelwerk_setzen,
+        ws_warum,
+        ws_inventar,
+        ws_rueckmeldungen,
+    ):
         websocket_api.async_register_command(hass, handler)
 
 
@@ -51,13 +58,9 @@ def ws_regelwerk_get(hass: HomeAssistant, connection: websocket_api.ActiveConnec
 )
 @callback
 def ws_regelwerk_pruefen(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
-    _, fehler = _lese(msg["regelwerk"])
-    unbekannt = [
-        h["quelle"]
-        for h in msg["regelwerk"].get("hinweise", [])
-        if isinstance(h, dict) and h.get("quelle") and hass.states.get(h["quelle"]) is None
-    ]
-    connection.send_result(msg["id"], {"fehler": fehler, "unbekannte_quellen": sorted(set(unbekannt))})
+    rw, fehler = _lese(msg["regelwerk"])
+    unbekannt = sorted(q for q in (rw.quellen() if rw else set()) if hass.states.get(q) is None)
+    connection.send_result(msg["id"], {"fehler": fehler, "unbekannte_quellen": unbekannt})
 
 
 @websocket_api.websocket_command(
@@ -105,3 +108,10 @@ def ws_warum(hass: HomeAssistant, connection: websocket_api.ActiveConnection, ms
 def ws_inventar(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
     if e := _eintrag(hass, connection, msg["id"]):
         connection.send_result(msg["id"], e.runtime_data.kern.inventar())
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/rueckmeldungen"})
+@callback
+def ws_rueckmeldungen(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    if e := _eintrag(hass, connection, msg["id"]):
+        connection.send_result(msg["id"], e.runtime_data.rueckmeldungen)
