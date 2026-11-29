@@ -14,7 +14,14 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN, MAX_RUECKMELDUNGEN, STORE_KEY, STORE_KEY_RUECKMELDUNGEN, STORE_VERSION
+from .const import (
+    DOMAIN,
+    MAX_RUECKMELDUNGEN,
+    STORE_KEY,
+    STORE_KEY_RUECKMELDUNGEN,
+    STORE_KEY_VERLAUF,
+    STORE_VERSION,
+)
 from .core import HomeBrainKern
 from .regelwerk import Regelwerk
 from .services import async_setup_services
@@ -31,6 +38,8 @@ class HomeBrainDaten:
     store: Store
     rueckmeldungen_store: Store | None = None
     rueckmeldungen: list[dict[str, Any]] = field(default_factory=list)
+    verlauf_store: Store | None = None
+    verlauf: list[dict[str, Any]] = field(default_factory=list)
 
     def rueckmeldung_merken(self, eintrag: dict[str, Any]) -> None:
         self.rueckmeldungen.append(eintrag)
@@ -58,7 +67,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeBrainConfigEntry) ->
         if stand := kern.orte.get(r.get("ortsfrage", "")):
             stand.meldungen += 1
             stand.treffer += int(r.get("vermutung") == r.get("richtig"))
-    entry.runtime_data = HomeBrainDaten(kern, store, rm_store, rueckmeldungen)
+    v_store: Store = Store(hass, STORE_VERSION, STORE_KEY_VERLAUF)
+    verlauf = await v_store.async_load() or []
+    entry.runtime_data = HomeBrainDaten(kern, store, rm_store, rueckmeldungen, v_store, verlauf)
     async_setup_services(hass)
     async_setup_websocket(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

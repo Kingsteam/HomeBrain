@@ -47,3 +47,7 @@ STORE_KEY_RUECKMELDUNGEN: Final = "homebrain.rueckmeldungen"
 ORT_WECHSEL_PUNKTE: Final = 3.0  # Raumwechsel gemeldet: das Gedächtnis zieht mit
 ATTR_VON: Final = "von_id"  # Attribute einer Raumwechsel-Quelle (Ereignis-Entität)
 ATTR_NACH: Final = "nach_id"
+
+# Verlauf der Änderungen am Regelwerk (ab 0.3)
+STORE_KEY_VERLAUF: Final = "homebrain.verlauf"
+MAX_VERLAUF: Final = 100

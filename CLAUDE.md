@@ -3,7 +3,7 @@
 Weltmodell des Hauses als Home-Assistant-Integration (`custom_components/homebrain`, Anzeigename **HomeBrain**, großes H und B). Beantwortet Fragen mit Ja/Nein, Sicherheit und Grund. **Schaltet nie etwas.** Besitzer ist kein Entwickler: Deutsch, einfache Sprache.
 
 ## Stand
-0.2.2 (Zweig `phase-2-ort`): Regelwerk, Rechenkern, Binärsensoren, Ortsfragen (`ort.py`), Dienst `homebrain.frage`, WebSocket-Befehle, Diagnose. Nur simuliert getestet.
+0.3.0 (Zweig `phase-3-aendern`): Regelwerk, Rechenkern, Binärsensoren, Ortsfragen (`ort.py`), Dienst `homebrain.frage`, WebSocket-Befehle, Diagnose. Nur simuliert getestet.
 
 ## Regeln
 - Skill `ha-erweiterung` gilt: nie gegen die echte Installation entwickeln oder testen; keine Geheimnisse, keine persönlichen Daten, keine echten Entitätsnamen im Repo (auch nicht in Tests); kein Pull Request ohne Auftrag; auf Zweigen arbeiten, CI grün, dann Fast-Forward nach `main`.
@@ -23,7 +23,8 @@ Weltmodell des Hauses als Home-Assistant-Integration (`custom_components/homebra
 | `sensor.py` | Ortsfrage-Sensoren, Diagnose (Rechenzeit, Version) |
 | `entity.py` | Geräte je Bereich |
 | `services.py` | Dienst `homebrain.frage` |
-| `websocket.py` | `homebrain/regelwerk/*`, `warum`, `inventar` |
+| `aenderungen.py` | Einzel-Änderungen und Rücknahme (rein, ohne HA) |
+| `websocket.py` | `homebrain/regelwerk/*`, `aendern`, `hinzufuegen`, `entfernen`, `verlauf`, `zuruecknehmen`, `warum`, `inventar` |
 
 ## Befehle
 ```bash

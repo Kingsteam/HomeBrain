@@ -26,7 +26,7 @@ Eine Stelle, die alle Hinweise zusammenführt und Fragen über das Haus mit Ja/N
 - Entität je Frage: `binary_sensor.homebrain_<frage>`, Attribute `sicherheit`, `wahrscheinlichkeit`, `grund`, `daten_ok`, `seit`, `hinweise` (nicht im Recorder).
 - Entität je Ortsfrage: `sensor.homebrain_<ortsfrage>` (Raum, `weg`, `unbekannt`), Attribute `raum_name`, `sicherheit`, `grund`, `seit`, `zuletzt_gesehen`, `kandidaten`, `rueckmeldungen`, `treffer`.
 - Dienst `homebrain.frage` (Antwort zurück), `homebrain.ort_melden` (Rückmeldung).
-- WebSocket: `homebrain/regelwerk/get`, `…/pruefen`, `…/setzen` (nur Admin, lädt neu), `homebrain/warum`, `homebrain/inventar`, `homebrain/rueckmeldungen`.
+- WebSocket: `homebrain/regelwerk/get`, `…/pruefen`, `…/setzen` (nur Admin, lädt neu), `homebrain/warum`, `homebrain/inventar`, `homebrain/rueckmeldungen`, `homebrain/aendern|hinzufuegen|entfernen|verlauf|zuruecknehmen` (ab 0.3; Schreiben nur Admin).
 
 ## Geplant
 Freie Formeln (Templates) als Baustein, weitere Bausteine (Vergleich zweier Werte, Änderung im Zeitraum, k von n, Zeit relativ), Zwischenzustände, Kontext mit Lebensdauer, Quellen aus Raumzonen (`raumzonen/1`, `hinweis/1`), Vorschläge (`vorschlag/1`, `rueckmeldung/1`), Labels und Inventar mit Nutzern, Oberfläche.

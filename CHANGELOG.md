@@ -2,6 +2,12 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.3.0] - 2026-11-29
+### Neu
+- **Einzelne Änderungen am Regelwerk** (nur Admin): `homebrain/aendern` (Felder eines Eintrags, z. B. Punkte oder `aktiv`), `homebrain/hinzufuegen`, `homebrain/entfernen`. Arten: `frage`, `hinweis`, `raum`, `ortsfrage`, `orthinweis`. Jede Änderung wird vor dem Speichern geprüft.
+- **Verlauf** (`homebrain/verlauf`, für alle lesbar): jede Änderung mit Nummer, Zeit, Wer, Grund, Version, vorher und nachher (bis 100 Einträge). Auch `homebrain/regelwerk/setzen` steht darin.
+- **Rücknahme** (`homebrain/zuruecknehmen`, nur Admin): macht eine Zeile des Verlaufs rückgängig, auch ein ganzes Ersetzen. Die Rücknahme ist selbst wieder eine Zeile.
+
 ## [0.2.2] - 2026-11-29
 ### Neu
 - Ort-Hinweise mit Zusatzbedingungen (`auch[]`): Der Hinweis zählt nur, wenn alle zutreffen, z. B. „Raum belegt, während Person A im Bett liegt“ → spricht für das Tier.

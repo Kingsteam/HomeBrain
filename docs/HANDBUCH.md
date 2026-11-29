@@ -17,6 +17,16 @@ Am Anfang wird das Regelwerk als Datei gepflegt und über den WebSocket-Befehl `
   above: 80
 ```
 
+## Regelwerk ändern, Verlauf, Rücknahme (ab 0.3)
+Kleine Änderungen braucht kein ganzes neues Regelwerk und keinen Neustart. Admins schicken einen Befehl, HomeBrain prüft ihn, speichert und rechnet in wenigen Sekunden neu:
+- `homebrain/aendern` mit `art` (`frage`, `hinweis`, `raum`, `ortsfrage`, `orthinweis`), `eintrag_id`, `felder` (z. B. `{"punkte": 3}` oder `{"aktiv": false}`), `grund`
+- `homebrain/hinzufuegen` mit `art`, `eintrag`, `grund`
+- `homebrain/entfernen` mit `art`, `eintrag_id`, `grund` (abgelehnt, solange andere Einträge darauf zeigen; meist ist `aktiv: false` besser)
+- `homebrain/verlauf`: alle Änderungen, neueste zuerst, mit vorher/nachher
+- `homebrain/zuruecknehmen` mit `nr`: macht eine Zeile rückgängig
+
+Die Versionsnummer des Regelwerks zählt nur mit; sie ist keine neue Version von HomeBrain.
+
 ## Ortsfragen: In welchem Raum ist …? (ab 0.2)
 Neben Ja/Nein-Fragen kennt das Regelwerk **Ortsfragen**, z. B. „In welchem Raum ist Person A?“ oder „… das Tier?“. Je Ortsfrage gibt es einen Sensor `sensor.homebrain_<kennung>` mit dem Zustand **Raum-Kennung** (Bereich von Home Assistant), `weg` oder `unbekannt`. Attribute: `raum_name`, `sicherheit` (in 5-%-Schritten), `grund`, `seit`, `zuletzt_gesehen`, `kandidaten` (die drei wahrscheinlichsten Räume), `rueckmeldungen`, `treffer`.
 
@@ -46,4 +56,4 @@ Gerät „HomeBrain Diagnose“: längste Rechenzeit der letzten 5 Minuten, Vers
 
 Feste Kennungen: je Frage `binary_sensor.homebrain_<kennung der frage>`, je Ortsfrage `sensor.homebrain_<kennung>`, dazu `sensor.homebrain_rechenzeit` und `sensor.homebrain_regelwerk_version`.
 
-*Bildschirmfotos folgen mit der Oberfläche. Stand 0.2.2: nur mit simulierten Geräten getestet.*
+*Bildschirmfotos folgen mit der Oberfläche. Stand 0.3.0: nur mit simulierten Geräten getestet.*
