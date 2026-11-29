@@ -190,6 +190,8 @@ class OrtHinweis:
     punkte: float
     aktiv: bool = True
     herkunft: str = "von Hand"
+    # Zusatzbedingungen: der Hinweis zählt nur, wenn alle zutreffen (z. B. „Person A im Bett“)
+    auch: list[Bedingt] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> OrtHinweis:
@@ -203,6 +205,7 @@ class OrtHinweis:
             punkte=float(data["punkte"]),
             aktiv=bool(data.get("aktiv", True)),
             herkunft=str(data.get("herkunft", "von Hand")),
+            auch=[Bedingt.from_dict(b) for b in data.get("auch", [])],
         )
 
 
@@ -348,6 +351,8 @@ class Regelwerk:
             if h.raum not in rids:
                 fehler.append(f"Ort-Hinweis {h.id!r}: Raum {h.raum!r} gibt es nicht")
             fehler.extend(_pruefe_bedingt(f"Ort-Hinweis {h.id!r}", Bedingt(h.name, h.quelle, h.bedingung)))
+            for b in h.auch:
+                fehler.extend(_pruefe_bedingt(f"Ort-Hinweis {h.id!r} (auch)", b))
             if not PUNKTE_MIN <= h.punkte <= PUNKTE_MAX:
                 fehler.append(f"Ort-Hinweis {h.id!r}: punkte außerhalb {PUNKTE_MIN}-{PUNKTE_MAX}")
         for q in self.raumwechsel:
@@ -362,6 +367,7 @@ class Regelwerk:
         q = {h.quelle for h in self.hinweise if h.aktiv}
         q |= {r.belegt for r in self.raeume}
         q |= {h.quelle for h in self.orthinweise if h.aktiv}
+        q |= {b.quelle for h in self.orthinweise if h.aktiv for b in h.auch}
         q |= set(self.raumwechsel)
         for o in self.ortsfragen:
             q |= {b.quelle for b in [*o.weg, *o.ausschluss_ausser]}

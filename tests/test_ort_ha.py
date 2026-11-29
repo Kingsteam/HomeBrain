@@ -198,3 +198,34 @@ async def test_raumwechsel_zieht_das_gedaechtnis_mit(hass, setup):
     st = hass.states.get(PERSON)
     assert st.state == "raum_b"
     assert st.attributes["zuletzt_gesehen"] == "raum_b"
+
+
+async def test_hinweis_mit_zusatzbedingung(hass, setup):
+    """Belegung in B zählt fürs Tier nur, solange die Person im Bett liegt."""
+    rw = regelwerk_mit_orten()
+    rw["orthinweise"].append(
+        {
+            "id": "b_belegt_waehrend_bett",
+            "ortsfrage": "tier_raum",
+            "raum": "raum_b",
+            "name": "B belegt, Person im Bett",
+            "quelle": "binary_sensor.belegt_b",
+            "bedingung": {"art": "zustand_ist", "wert": "on"},
+            "auch": [
+                {
+                    "name": "Bett",
+                    "quelle": "input_boolean.bett",
+                    "bedingung": {"art": "zustand_ist", "wert": "on"},
+                }
+            ],
+            "punkte": 3,
+        }
+    )
+    hass.states.async_set("input_boolean.bett", "off")
+    await _setze(hass, a="on", b="on", kamera="on")
+    await setup(rw)
+    assert "B belegt, Person im Bett" not in hass.states.get(TIER).attributes["grund"]
+    hass.states.async_set("input_boolean.bett", "on")
+    await hass.async_block_till_done()
+    st = hass.states.get(TIER)
+    assert st.state == "raum_b" and "B belegt, Person im Bett" in st.attributes["grund"]

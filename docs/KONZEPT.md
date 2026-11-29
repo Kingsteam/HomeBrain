@@ -18,7 +18,7 @@ Eine Stelle, die alle Hinweise zusammenführt und Fragen über das Haus mit Ja/N
 - `raeume[]` (ab 0.2): `id` (area_id), `name`, `belegt` (entity_id, „on“ = belegt; optionales Attribut `personen`), `nachbarn[]`.
 - `ortsfragen[]`: `id`, `name`, `art` (`person` | `tier`), `beschreibung`, `weg[]` und `ausschluss_ausser[]` (je `name`, `quelle`, `bedingung`), `ausschluss[]` (frühere Ortsfragen), `halbwertszeit_s` (60–86400, Standard 1800), `mindestdauer_s`, `aktiv`.
 - `raumwechsel[]` (ab 0.2.1): Ereignis-Entitäten mit den Attributen `von_id`, `nach_id` (Raum-Kennungen).
-- `orthinweise[]`: `id`, `ortsfrage`, `raum`, `name`, `quelle`, `bedingung`, `punkte`, `aktiv`, `herkunft`.
+- `orthinweise[]`: `id`, `ortsfrage`, `raum`, `name`, `quelle`, `bedingung`, `punkte`, `aktiv`, `herkunft`, `auch[]` (ab 0.2.2: Zusatzbedingungen, alle müssen zutreffen).
 - `version` steigt bei jedem Speichern; `geaendert_von`, `grund`.
 - Geprüft wird beim Speichern (Kennungen, Bezüge, Grenzen in `const.py`).
 

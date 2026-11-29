@@ -178,7 +178,8 @@ class HomeBrainKern:
             self.stand[frage.id] = FragenStand(frage, zustand, ergebnis)
         for o in self.aktive_ortsfragen:
             self._ort_quellen |= {b.quelle for b in [*o.weg, *o.ausschluss_ausser]}
-            self._ort_quellen |= {h.quelle for h in self.regelwerk.orthinweise_fuer(o.id)}
+            for h in self.regelwerk.orthinweise_fuer(o.id):
+                self._ort_quellen |= {h.quelle} | {b.quelle for b in h.auch}
             leer = OrtErgebnis(ORT_UNBEKANNT, {}, {}, False)
             zustand = OrtZustand(ORT_UNBEKANNT, jetzt)
             self.orte[o.id] = OrtStand(o, zustand, leer, Gedaechtnis(), self._raum_namen)
@@ -281,6 +282,10 @@ class HomeBrainKern:
             for h in self.regelwerk.orthinweise_fuer(o.id):
                 trifft, warten = pruefe_bedingung(h.bedingung, self.hass.states.get(h.quelle), jetzt)
                 frueher(warten)
+                for b in h.auch:
+                    zusatz, warten = self._bedingt(b, jetzt)
+                    frueher(warten)
+                    trifft = trifft and zusatz
                 if trifft:
                     hinweise.setdefault(h.raum, []).append(OrtBeitrag(h.name, h.punkte))
             besetzt: dict[str, float] = {}

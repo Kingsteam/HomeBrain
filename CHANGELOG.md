@@ -2,6 +2,10 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.2.2] - 2026-11-29
+### Neu
+- Ort-Hinweise mit Zusatzbedingungen (`auch[]`): Der Hinweis zählt nur, wenn alle zutreffen, z. B. „Raum belegt, während Person A im Bett liegt“ → spricht für das Tier.
+
 ## [0.2.1] - 2026-11-28
 ### Neu
 - Raumwechsel als Quelle (`raumwechsel[]` im Regelwerk: Ereignis-Entitäten mit `von_id`/`nach_id`): Wer zuletzt im Raum „von“ war, wird im Raum „nach“ vermutet, auch wenn der neue Raum noch nichts meldet.
