@@ -108,7 +108,7 @@ function warum(M, id, a) {
 }
 function vAntworten(D, U) {
   const M = modell(D.netz), A = (D.netz && D.netz.antworten) || {}, ids = Object.keys(A);
-  if (!ids.length) return `<section class="karte">${leer('Noch keine Antworten. Unter „Neues Netz (KI)“ lässt sich ein Anfang finden.')}</section>`;
+  if (!ids.length) return `<section class="karte">${leer('Noch keine Antworten. Unter „KI-Dialog“ lässt sich ein Anfang finden.')}</section>`;
   const massiv = auffListe(D, true);
   const banner = massiv ? `<section class="karte"><header><h2>Auffällig</h2><small><button class="k leise" data-a="reiter" data-id="auffaellig">Alles ansehen</button></small></header>${massiv}</section>` : '';
   const zeilen = ids.map((id) => {
@@ -133,19 +133,25 @@ function vAntworten(D, U) {
 /* ---------- Ansicht: Netz ---------- */
 function netzKnoten(D, M, K) {
   const A = (D.netz && D.netz.antworten) || {}, MZ = (D.netz && D.netz.merkmale) || {}, Q = (D.netz && D.netz.quellen) || {};
-  const sp = [[], [], [], [], []], kn = {};
+  const kn = {};
+  /* Knoten, die auf anderen Knoten aufbauen, rücken eine Spalte nach rechts: So sieht man die Kette. */
+  const vor = {}; K.forEach((k) => { if (k.von.startsWith('k:') && k.nach.startsWith('k:') && k.von !== k.nach) (vor[k.nach] = vor[k.nach] || []).push(k.von); });
+  const stufen = {}, stufe = (id, weg) => { if (stufen[id] !== undefined) return stufen[id]; if (weg.has(id)) return 0; weg.add(id); const s = (vor[id] || []).reduce((m, v) => Math.max(m, stufe(v, weg) + 1), 0); weg.delete(id); return (stufen[id] = s); };
+  const alle = [...M.L('fragen'), ...M.L('ortsfragen'), ...M.L('zustaende')];
+  const tief = alle.reduce((m, e) => Math.max(m, stufe('k:' + e.id, new Set())), 0);
+  const sp = Array.from({ length: 5 + tief }, () => []);
   const neu = (i, o) => { if (kn[o.id]) return; sp[i].push(o); kn[o.id] = o; };
   [...new Set(K.map((k) => k.von).filter((v) => v.startsWith('q:')))].sort().forEach((id) => { const e = id.slice(2), q = Q[e]; neu(0, { id, typ: 'quelle', wid: e, name: (q && q.name) || e, st: q ? q.zustand : 'nicht vorhanden', z: q ? '' : 'unb' }); });
-  M.L('merkmale').forEach((m) => { const s = MZ[m.id] || {}; neu(m.art === 'folge' ? 2 : 1, { id: 'm:' + m.id, typ: 'merkmal', wid: m.id, name: m.name || m.id, st: s.antwort === 'on' ? 'trifft zu' : s.antwort === 'off' ? 'trifft nicht zu' : m.aktiv === false ? 'abgeschaltet' : 'weiß nicht', z: s.antwort === 'on' ? 'ja' : '' }); });
-  [...M.L('fragen'), ...M.L('ortsfragen'), ...M.L('zustaende')].forEach((e) => {
+  M.L('merkmale').forEach((m) => { const s = MZ[m.id] || {}; neu(m.art === 'folge' || K.some((k) => k.nach === 'm:' + m.id && k.von.startsWith('m:')) ? 2 : 1, { id: 'm:' + m.id, typ: 'merkmal', wid: m.id, name: m.name || m.id, st: s.antwort === 'on' ? 'trifft zu' : s.antwort === 'off' ? 'trifft nicht zu' : m.aktiv === false ? 'abgeschaltet' : 'weiß nicht', z: s.antwort === 'on' ? 'ja' : '' }); });
+  alle.forEach((e) => {
     const a = A[e.id], t = antwortText(M, e.id, a);
-    neu(3, { id: 'k:' + e.id, typ: 'knoten', kl: M.art[e.id], wid: e.id, name: e.name || e.id, st: a ? (M.art[e.id] === 'frage' ? `${a.wahrscheinlichkeit} % für Ja` : `${t.text} ${t.sicher} %`) : 'abgeschaltet', z: a ? 'ja' : '' });
-    if (a) neu(4, { id: 'a:' + e.id, typ: 'knoten', kl: 'antwort', wid: e.id, name: a.name || e.id, st: `${t.text}, ${t.sicher} % sicher`, z: 'ja' });
+    neu(3 + stufen['k:' + e.id], { id: 'k:' + e.id, typ: 'knoten', kl: M.art[e.id], wid: e.id, name: e.name || e.id, st: a ? (M.art[e.id] === 'frage' ? `${a.wahrscheinlichkeit} % für Ja` : `${t.text} ${t.sicher} %`) : 'abgeschaltet', z: a ? 'ja' : '' });
+    if (a) neu(4 + tief, { id: 'a:' + e.id, typ: 'knoten', kl: 'antwort', wid: e.id, name: a.name || e.id, st: `${t.text}, ${t.sicher} % sicher`, z: 'ja' });
   });
-  return { sp, kn };
+  return { sp, kn, tief };
 }
 function vNetz(D, U) {
-  const M = modell(D.netz), K = kanten(M), { sp, kn } = netzKnoten(D, M, K);
+  const M = modell(D.netz), K = kanten(M), { sp, kn, tief } = netzKnoten(D, M, K);
   if (!Object.keys(kn).length) return `<section class="karte">${leer('Das Regelwerk ist leer. Unter „Neues Netz (KI)“ lässt sich ein Anfang finden.')}</section>`;
   const B = 160, L = 92, X = (i) => 4 + i * (B + L), OBEN = 26;
   const ka = K.filter((k) => kn[k.von] && kn[k.nach]);
@@ -172,14 +178,14 @@ function vNetz(D, U) {
       pillen += `<g class="pille${k.gruppe ? ' gr' : ''}${anK.has(k.id) ? ' an' : ''}${sel ? ' sel' : ''}${k.aus ? ' aus' : ''}" ${klick} aria-label="Kante ${esc(kn[k.von].name)} nach ${esc(o.name)}, ${esc(k.label)}"><title>${esc(kn[k.von].name)} → ${esc(o.name)}${k.gruppe ? ', Gruppe ' + esc(k.gruppe) : ''}${k.aus ? ', abgeschaltet' : ''}</title><rect x="${x}" y="${y - 8}" width="${bw}" height="16" rx="8"/><text x="${x + bw / 2}" y="${y + 3.6}" text-anchor="middle">${esc(k.label)}</text></g>`;
     });
   });
-  const titel = ['Sensoren', 'Merkmale', 'Muster', 'Fragen und Zustände', 'Antworten'];
+  const titel = ['Sensoren', 'Merkmale', 'Muster', 'Fragen und Zustände', ...Array.from({ length: tief }, (_, i) => (i ? 'bauen weiter auf' : 'bauen darauf auf')), 'Antworten'];
   const knoten = Object.values(kn).map((o) => {
     const sel = w && w.typ === o.typ && w.id === o.wid && !(o.kl === 'antwort');
     return `<button class="kn kn-${o.kl || o.typ}${an.has(o.id) ? ' an' : ''}${sel ? ' sel' : ''}" style="left:${o.x}px;top:${o.y}px;width:${B}px;height:${o.h}px" data-a="wahl" data-typ="${o.typ}" data-id="${esc(o.wid)}" title="${esc(o.name)}"><span class="kn-n">${esc(o.name)}</span><span class="kn-s"><i class="punkt${o.z ? ' z-' + o.z : ''}"></i>${esc(o.st)}</span></button>`;
   }).join('');
-  const BR = X(4) + B + 4, HO = OBEN + H + 6;
+  const BR = X(sp.length - 1) + B + 4, HO = OBEN + H + 6;
   return `<div class="netz-layout"><section class="karte"><header><h2>Schlussnetz</h2><small>${Object.keys(kn).length} Knoten, ${K.length} Kanten</small></header>
-    <div class="karte-in"><div class="legende"><span>Zahlenschild „+3 / −2“ anklicken: Gewicht ändern (trifft zu / trifft nicht zu)</span><span>Kasten anklicken: Einstellungen</span><span>gestrichelt umrandet: Kante in einer Gruppe</span></div>
+    <div class="karte-in"><div class="legende"><span>Zahlenschild „+3 / −2“ anklicken: Gewicht ändern (trifft zu / trifft nicht zu)</span><span>Kasten anklicken: Einstellungen</span><span>gestrichelt umrandet: Kante in einer Gruppe</span><span>Eine Frage darf auf der Antwort einer anderen aufbauen: Sie steht dann eine Spalte weiter rechts</span></div>
     <div class="rollen" id="netz-rahmen"><div class="netz${w ? ' hat-wahl' : ''}" style="width:${BR}px;height:${HO}px">
       <svg class="netz-svg" width="${BR}" height="${HO}" role="group" aria-label="Kanten des Schlussnetzes">${pfade}${pillen}</svg>
       ${titel.map((t, i) => `<span class="spalte-kopf" style="left:${X(i)}px">${t}</span>`).join('')}${knoten}
@@ -373,14 +379,15 @@ function kiNachricht(K, type, mitNeu) {
   const basis = kiBasis(K); if (basis) msg.basis = basis;
   return msg;
 }
-function kiQuelleName(D, id) { const q = ((D.katalog || []).find((x) => x.entity_id === id)) || ((D.netz && D.netz.quellen) || {})[id]; return (q && q.name) || id; }
+function kiQuelleName(D, id) { const M = modell(D.netz); if (id.startsWith('schluss.')) return 'Antwort „' + (M.namen[id.slice(8)] || id.slice(8)) + '“'; if (id.startsWith('merkmal.')) return 'Merkmal „' + (M.namen[id.slice(8)] || id.slice(8)) + '“'; const q = ((D.katalog || []).find((x) => x.entity_id === id)) || ((D.netz && D.netz.quellen) || {})[id]; return (q && q.name) || id; }
 function kiTreffer(D, K) {
   if (!D.katalog) return '<p class="klein">Lädt die Liste der Sensoren …</p>';
   const w = K.suche.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (!w.length) return `<p class="klein">Tippe einen Teil des Namens, zum Beispiel „Sofa“ oder „Tür“. Es gibt ${D.katalog.length} Sensoren und Geräte.</p>`;
-  const passt = D.katalog.filter((q) => !K.vorschlaege.includes(q.entity_id) && w.every((x) => (q.name + ' ' + q.entity_id).toLowerCase().includes(x)));
+  if (!w.length) return `<p class="klein">Tippe einen Teil des Namens, zum Beispiel „Sofa“ oder „Tür“. Es gibt ${D.katalog.length} Sensoren und Geräte. Auch eine andere Antwort oder ein Merkmal aus dem Netz lässt sich wählen: So bauen Fragen aufeinander auf.</p>`;
+  const M = modell(D.netz), eigene = [...[...M.L('fragen'), ...M.L('ortsfragen'), ...M.L('zustaende')].map((e) => ({ entity_id: 'schluss.' + e.id, name: 'Antwort: ' + (e.name || e.id), zustand: null, netz: true })), ...M.L('merkmale').map((e) => ({ entity_id: 'merkmal.' + e.id, name: 'Merkmal: ' + (e.name || e.id), zustand: null, netz: true }))];
+  const passt = [...eigene, ...D.katalog].filter((q) => !K.vorschlaege.includes(q.entity_id) && w.every((x) => (q.name + ' ' + q.entity_id).toLowerCase().includes(x)));
   if (!passt.length) return '<p class="klein">Nichts gefunden. Versuche ein anderes Wort oder einen Teil der Entität.</p>';
-  return `<ul class="treffer">${passt.slice(0, 12).map((q) => `<li><button class="tr" data-a="ki-vor" data-id="${esc(q.entity_id)}"><span><b>${esc(q.name)}</b><code>${esc(q.entity_id)}</code></span><span class="klein">${q.zustand !== null && q.zustand !== undefined ? 'jetzt: ' + esc(q.zustand) + (q.einheit ? ' ' + esc(q.einheit) : '') : ''}${q.im_regelwerk ? ' · schon im Netz' : ''}</span></button></li>`).join('')}</ul>${passt.length > 12 ? `<p class="klein">${passt.length - 12} weitere. Tippe mehr, um einzugrenzen.</p>` : ''}`;
+  return `<ul class="treffer">${passt.slice(0, 12).map((q) => `<li><button class="tr" data-a="ki-vor" data-id="${esc(q.entity_id)}"><span><b>${esc(q.name)}</b><code>${esc(q.entity_id)}</code></span><span class="klein">${q.zustand !== null && q.zustand !== undefined ? 'jetzt: ' + esc(q.zustand) + (q.einheit ? ' ' + esc(q.einheit) : '') : ''}${q.netz ? 'aus dem Netz: eine Frage baut auf der anderen auf' : q.im_regelwerk ? ' · schon im Netz' : ''}</span></button></li>`).join('')}</ul>${passt.length > 12 ? `<p class="klein">${passt.length - 12} weitere. Tippe mehr, um einzugrenzen.</p>` : ''}`;
 }
 function kiRunde(D, U, M, d, i, letzte) {
   if (d.rolle === 'nutzer') return `<div class="rede ich"><small>Du</small><p>${esc(d.text)}</p>${(d.vorschlaege || []).length ? `<div class="chips">${d.vorschlaege.map((v) => `<span class="chip">Messgröße: ${esc(kiQuelleName(D, v))}</span>`).join('')}</div>` : ''}</div>`;

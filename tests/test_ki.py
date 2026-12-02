@@ -702,9 +702,11 @@ async def test_gewoehnliche_woerter_bleiben_im_eigenen_text(hass, setup, hass_ws
         {
             "type": "homebrain/ki/anfrage",
             "ziel": "Nachts stimmt das nicht, siehe erika_tuer.",
+            "vorschlaege": ["schluss.waldi_ort", "merkmal.nachts", "schluss.gibt_es_nicht"],
             "dialog": [{"rolle": "ki", "text": "Vorgeschlagen: geändert merkmal nachts."}],
         }
     )
     text = (await client.receive_json())["result"]["anfrage"]
-    assert "Nachts stimmt das nicht, siehe m01." in text
+    # eine andere Antwort und ein Merkmal als Messgröße: Knoten bauen aufeinander auf
+    assert "Nachts stimmt das nicht, siehe m01. [schlägt als Messpunkt vor: schluss.o01, merkmal.m02]" in text
     assert "Du: Vorgeschlagen: geändert merkmal m02." in text

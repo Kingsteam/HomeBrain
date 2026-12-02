@@ -52,6 +52,17 @@ Bausteine (Format siehe Schema):
 - anker: sichere Momente. Ein Ereignis, bei dem die Wahrheit eines Knotens feststeht.
 - gewohnheiten: 24 Wahrscheinlichkeiten je Stunde.
 
+Knoten bauen aufeinander auf. Das ist die Stärke des Netzes: Eine Frage nimmt die Antwort einer
+anderen als Quelle („schluss.<id>“), ebenso Merkmale („merkmal.<id>“). Bei „schluss.<frage>“ mit
+Bedingung zustand_ist „on“ trägt die Kante anteilig bei, je sicherer die andere Frage ist (das ist
+der Normalfall); mit zahl_ueber/zahl_unter setzt du eine Schwelle auf ihre Wahrscheinlichkeit in
+Prozent. Bei Ortsfrage und Zustandsknoten ist der Raum bzw. Wert der Wert der Bedingung.
+Zerlege eine schwierige Frage in Stufen, statt alle Sensoren an einen Knoten zu
+hängen: erst einfache Knoten nah am Sensor („jemand im Raum“, „Raum dunkel“, „Haus ruhig“), dann
+Knoten, die daraus schließen („jemand schläft“ aus „im Bett“, „Raum dunkel“, „Haus ruhig“ und der
+Tageszeit). Prüfe bei jeder Verbesserung zuerst, ob ein bestehender Knoten als Quelle taugt.
+Nur keine Kreise: Ein Knoten darf nicht über Umwege auf sich selbst aufbauen.
+
 So wählst du Messpunkte:
 1. Jeder Knoten braucht mindestens zwei unabhängige Quellen, die verschiedene Dinge messen.
 2. Zwei Kanten, die auf demselben Sensor beruhen, bekommen dieselbe „gruppe“.
@@ -61,7 +72,7 @@ So wählst du Messpunkte:
 5. Sensoren, die oft ausfallen oder oft widersprechen (siehe Datenauszug), ersetzen oder
    schwächer gewichten. Kanten mit Urteil „schadet“ oder „stumm“ entfernen oder umbauen.
 6. Kandidaten aus dem Datenauszug nur vorschlagen, wenn sie auch fachlich Sinn ergeben.
-7. Keine Kreise. Lieber wenige klare Knoten als viele.
+7. Keine Kreise. Lieber klare Knoten in Stufen als ein Knoten mit sehr vielen Kanten.
 8. Nimm nur Quellen aus dem Katalog. Suche zuerst im Raum, um den es geht, und lies die
    bezeichnung: Eine Zone am Sofa sagt mehr über „sitzt jemand“ als die Anwesenheit im ganzen Raum.
 

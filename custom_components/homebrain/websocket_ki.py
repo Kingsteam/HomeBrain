@@ -269,13 +269,15 @@ async def _anfrage(hass: HomeAssistant, e: Any, msg: dict) -> dict[str, Any]:
     namen, namen_ki = _namen(s, katalog, rw, orte, rt.ki.get("woerter") or ())
 
     alle: list[str] = []
+    eigene = {f"schluss.{k.id}" for k in [*rw.fragen, *rw.ortsfragen, *rw.zustaende]}
+    eigene |= {f"merkmal.{m.id}" for m in rw.merkmale}
 
     def mit_vorschlag(text: str, quellen: list[str], rolle: str = "nutzer") -> str:
         """Freitext bereinigen und dazuschreiben, welche Quellen der Bewohner dabei vorschlägt."""
         text = bereinige_text(s, text, namen if rolle == "nutzer" else namen_ki)
-        gut = [q for q in quellen if q in je_quelle]
-        alle.extend(q for q in gut if q not in alle)
-        return text + (f" [schlägt als Messpunkt vor: {', '.join(s.hin[q] for q in gut)}]" if gut else "")
+        gut = [q for q in quellen if q in je_quelle or q in eigene]  # Sensor oder Knoten aus dem Netz
+        alle.extend(q for q in gut if q in je_quelle and q not in alle)
+        return text + (f" [schlägt als Messpunkt vor: {', '.join(s.text(q) for q in gut)}]" if gut else "")
 
     ziel = mit_vorschlag(msg["ziel"], msg["vorschlaege"])
     dialog = [
