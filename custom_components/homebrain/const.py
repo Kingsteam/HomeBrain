@@ -32,19 +32,39 @@ ORT_ARTEN: Final = ("person", "tier")
 ORT_WEG: Final = "weg"
 ORT_UNBEKANNT: Final = "unbekannt"
 ATTR_PERSONEN: Final = "personen"  # optionales Attribut der Belegt-Quelle: wie viele im Raum
-ORT_BELEGT_PUNKTE: Final = 2.0  # Raum belegt
-ORT_FREI_PUNKTE: Final = -1.0  # Raum sicher frei (schwach: Schlafende sieht das Radar oft nicht)
-ORT_GEDAECHTNIS_PUNKTE: Final = 2.5  # zuletzt hier gesehen (nimmt mit der Halbwertszeit ab)
-ORT_MELDUNG_PUNKTE: Final = 5.0  # jemand hat den Raum bestätigt (nimmt ebenso ab)
-ORT_NACHBAR_PUNKTE: Final = 0.5  # Nachbarraum des letzten Raums
-ORT_AUSSCHLUSS_PUNKTE: Final = -3.0  # dort ist schon jemand anderes, allein
-ORT_AUSSCHLUSS_AB: Final = 0.7  # ab dieser Sicherheit zählt der Ausschluss
-ORT_MIN_WAHRSCHEINLICHKEIT: Final = 0.4  # darunter: unbekannt
-ORT_WECHSEL_ABSTAND: Final = 0.15  # so viel muss ein neuer Raum vorne liegen
+# Vorgaben der Grundgewichte je Ortsfrage (ab 0.4 im Regelwerk unter „gewichte“
+# einstellbar; hier stehen nur die Werte, die gelten, wenn das Regelwerk nichts sagt).
+ORT_GEWICHTE: Final[dict[str, float]] = {
+    "belegt": 2.0,  # Raum belegt
+    "frei": -1.0,  # Raum sicher frei (schwach: Schlafende sieht das Radar oft nicht)
+    "gedaechtnis": 2.5,  # zuletzt hier gesehen (nimmt mit der Halbwertszeit ab)
+    "meldung": 5.0,  # jemand hat den Raum bestätigt (nimmt ebenso ab)
+    "raumwechsel": 3.0,  # Raumwechsel gemeldet: das Gedächtnis zieht mit
+    "nachbar": 0.5,  # Nachbarraum des letzten Raums
+    "ausschluss": -3.0,  # dort ist schon jemand anderes, allein
+    "ausschluss_ab": 0.7,  # ab dieser Sicherheit zählt der Ausschluss
+    "weg_grundwert": -2.0,  # Punkte für „weg“, bevor ein gewogener Weg-Hinweis zählt
+    "min_wahrscheinlichkeit": 0.4,  # darunter: unbekannt
+    "wechsel_abstand": 0.15,  # so viel muss ein neuer Raum vorne liegen
+}
+# Erlaubte Bereiche der Gewichte (Prüfung beim Speichern)
+ORT_GEWICHTE_GRENZEN: Final[dict[str, tuple[float, float]]] = {
+    "belegt": (-10.0, 10.0),
+    "frei": (-10.0, 10.0),
+    "gedaechtnis": (0.0, 10.0),
+    "meldung": (0.0, 10.0),
+    "raumwechsel": (0.0, 10.0),
+    "nachbar": (-10.0, 10.0),
+    "ausschluss": (-10.0, 0.0),
+    "ausschluss_ab": (0.5, 1.0),
+    "weg_grundwert": (-10.0, 10.0),
+    "min_wahrscheinlichkeit": (0.0, 0.95),
+    "wechsel_abstand": (0.0, 0.5),
+}
+ORT_WEG_HART_SICHERHEIT: Final = 0.9  # Sicherheit, wenn eine harte Weg-Bedingung zutrifft
 ORT_TAKT_S: Final = 60  # Nachrechnen, weil das Gedächtnis mit der Zeit nachlässt
 MAX_RUECKMELDUNGEN: Final = 500
 STORE_KEY_RUECKMELDUNGEN: Final = "homebrain.rueckmeldungen"
-ORT_WECHSEL_PUNKTE: Final = 3.0  # Raumwechsel gemeldet: das Gedächtnis zieht mit
 ATTR_VON: Final = "von_id"  # Attribute einer Raumwechsel-Quelle (Ereignis-Entität)
 ATTR_NACH: Final = "nach_id"
 

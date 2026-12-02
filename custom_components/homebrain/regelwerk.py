@@ -11,6 +11,7 @@ import re
 from typing import Any
 
 from .const import (
+    ATTR_PERSONEN,
     BEDINGUNGEN,
     MAX_FRAGEN,
     MAX_HINWEISE,
@@ -18,6 +19,8 @@ from .const import (
     MAX_RAEUME,
     MINDESTDAUER_MAX_S,
     ORT_ARTEN,
+    ORT_GEWICHTE,
+    ORT_GEWICHTE_GRENZEN,
     ORT_UNBEKANNT,
     ORT_WEG,
     PUNKTE_MAX,
@@ -69,6 +72,8 @@ class Bedingung:
     art: str  # zustand_ist | zustand_nicht | zahl_ueber | zahl_unter
     wert: Any
     seit_mindestens_s: float = 0.0
+    # Statt des Zustands ein Attribut der Quelle prüfen (z. B. „personen“).
+    attribut: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Bedingung:
@@ -76,6 +81,7 @@ class Bedingung:
             art=str(data["art"]),
             wert=data.get("wert"),
             seit_mindestens_s=float(data.get("seit_mindestens_s", 0.0)),
+            attribut=str(data["attribut"]) if data.get("attribut") else None,
         )
 
 
@@ -114,8 +120,11 @@ class Raum:
 
     id: str  # area_id von Home Assistant
     name: str
-    belegt: str  # entity_id, „on“ = belegt; optionales Attribut „personen“
+    belegt: str  # entity_id; Zustand „belegt_wert“ = belegt
     nachbarn: list[str] = field(default_factory=list)
+    belegt_wert: str = "on"
+    # Attribut der Belegt-Quelle mit der Zahl der Figuren im Raum („“ = keins)
+    personen_attribut: str = ATTR_PERSONEN
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Raum:
@@ -124,6 +133,8 @@ class Raum:
             name=str(data.get("name") or data["id"]),
             belegt=str(data["belegt"]),
             nachbarn=[str(n) for n in data.get("nachbarn", [])],
+            belegt_wert=str(data.get("belegt_wert", "on")),
+            personen_attribut=str(data.get("personen_attribut", ATTR_PERSONEN)),
         )
 
 
@@ -134,14 +145,41 @@ class Bedingt:
     name: str
     quelle: str
     bedingung: Bedingung
+    # Nur bei „weg“: None = trifft zu → sicher weg (hart); Zahl = Punkte für „weg“
+    # (negativ = spricht für daheim), gewogen gegen die Räume.
+    punkte: float | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Bedingt:
+        punkte = data.get("punkte")
         return cls(
             name=str(data.get("name") or data["quelle"]),
             quelle=str(data["quelle"]),
             bedingung=Bedingung.from_dict(data["bedingung"]),
+            punkte=None if punkte is None else float(punkte),
         )
+
+
+@dataclass
+class Gewichte:
+    """Grundgewichte einer Ortsfrage. Fehlt ein Wert, gilt die Vorgabe aus const.py."""
+
+    belegt: float = ORT_GEWICHTE["belegt"]  # Raum belegt
+    frei: float = ORT_GEWICHTE["frei"]  # Raum sicher frei
+    gedaechtnis: float = ORT_GEWICHTE["gedaechtnis"]  # zuletzt hier (verblasst)
+    meldung: float = ORT_GEWICHTE["meldung"]  # Rückmeldung „ist hier“ (verblasst)
+    raumwechsel: float = ORT_GEWICHTE["raumwechsel"]  # gemeldeter Wechsel A → B
+    nachbar: float = ORT_GEWICHTE["nachbar"]  # Nachbarraum des letzten Raums
+    ausschluss: float = ORT_GEWICHTE["ausschluss"]  # dort ist schon jemand anderes
+    ausschluss_ab: float = ORT_GEWICHTE["ausschluss_ab"]  # ab dieser Sicherheit des anderen
+    weg_grundwert: float = ORT_GEWICHTE["weg_grundwert"]  # Punkte für „weg“ ohne Hinweis
+    min_wahrscheinlichkeit: float = ORT_GEWICHTE["min_wahrscheinlichkeit"]  # darunter „unbekannt“
+    wechsel_abstand: float = ORT_GEWICHTE["wechsel_abstand"]  # so weit muss Neues vorne liegen
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> Gewichte:
+        data = data or {}
+        return cls(**{k: float(data[k]) for k in ORT_GEWICHTE if k in data})
 
 
 @dataclass
@@ -152,7 +190,8 @@ class Ortsfrage:
     name: str
     art: str = "person"  # person | tier
     beschreibung: str = ""
-    weg: list[Bedingt] = field(default_factory=list)  # trifft eine zu → „weg“
+    # Hinweise auf „weg“: ohne Punkte hart (trifft zu → weg), mit Punkten gewogen.
+    weg: list[Bedingt] = field(default_factory=list)
     # Frühere Ortsfragen: deren Raum gibt hier Minuspunkte (dort ist schon jemand).
     ausschluss: list[str] = field(default_factory=list)
     # Trifft eine zu, gilt kein Ausschluss (z. B. Besuch da).
@@ -160,6 +199,15 @@ class Ortsfrage:
     halbwertszeit_s: float = 1800.0  # so schnell verblasst „zuletzt hier“
     mindestdauer_s: float = 5.0
     aktiv: bool = True
+    gewichte: Gewichte = field(default_factory=Gewichte)
+
+    @property
+    def weg_hart(self) -> list[Bedingt]:
+        return [b for b in self.weg if b.punkte is None]
+
+    @property
+    def weg_gewogen(self) -> list[Bedingt]:
+        return [b for b in self.weg if b.punkte is not None]
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Ortsfrage:
@@ -174,6 +222,7 @@ class Ortsfrage:
             halbwertszeit_s=float(data.get("halbwertszeit_s", 1800.0)),
             mindestdauer_s=float(data.get("mindestdauer_s", 5.0)),
             aktiv=bool(data.get("aktiv", True)),
+            gewichte=Gewichte.from_dict(data.get("gewichte")),
         )
 
 
@@ -315,6 +364,8 @@ class Regelwerk:
             rids.add(r.id)
             if not _ENTITY.match(r.belegt):
                 fehler.append(f"Raum {r.id!r}: belegt {r.belegt!r} ist keine Entität")
+            if not r.belegt_wert:
+                fehler.append(f"Raum {r.id!r}: belegt_wert darf nicht leer sein")
         for r in self.raeume:
             for n in r.nachbarn:
                 if n not in rids:
@@ -336,6 +387,17 @@ class Regelwerk:
                 fehler.append(f"Ortsfrage {o.id!r}: mindestdauer_s außerhalb 0-{MINDESTDAUER_MAX_S}")
             for b in [*o.weg, *o.ausschluss_ausser]:
                 fehler.extend(_pruefe_bedingt(f"Ortsfrage {o.id!r}", b))
+            for b in o.weg_gewogen:
+                if not PUNKTE_MIN <= b.punkte <= PUNKTE_MAX:  # type: ignore[operator]
+                    fehler.append(
+                        f"Ortsfrage {o.id!r}: weg {b.name!r} punkte außerhalb {PUNKTE_MIN}-{PUNKTE_MAX}"
+                    )
+            for b in o.ausschluss_ausser:
+                if b.punkte is not None:
+                    fehler.append(f"Ortsfrage {o.id!r}: ausschluss_ausser hat keine Punkte")
+            for k, (lo, hi) in ORT_GEWICHTE_GRENZEN.items():
+                if not lo <= getattr(o.gewichte, k) <= hi:
+                    fehler.append(f"Ortsfrage {o.id!r}: gewichte.{k} außerhalb {lo}-{hi}")
             oids.append(o.id)
         if self.ortsfragen and not self.raeume:
             fehler.append("Ortsfragen brauchen mindestens einen Raum")

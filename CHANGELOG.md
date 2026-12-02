@@ -2,6 +2,16 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.4.0] - 2026-12-02
+### Geändert
+- **Keine Gewichte mehr fest im Code.** Die Grundgewichte der Ortsfragen (belegt, frei, Gedächtnis, Rückmeldung, Raumwechsel, Nachbar, Ausschluss und ab welcher Sicherheit, Schwelle für „unbekannt“, Wechselabstand) stehen im Regelwerk je Ortsfrage unter `gewichte`. Fehlt ein Wert, gilt die bisherige Vorgabe; bestehende Regelwerke rechnen unverändert.
+- **„Weg“ gewogen statt Veto.** Ein Eintrag in `weg[]` mit `punkte` gibt Punkte für „weg“ (negativ = spricht für daheim) und tritt gegen die Räume an (`gewichte.weg_grundwert` als Grundannahme). Ohne `punkte` bleibt er hart wie bisher (z. B. ein Schalter „Spaziergang“).
+- Räume: `belegt_wert` (Standard `on`) und `personen_attribut` (Standard `personen`) sind einstellbar.
+### Neu
+- Bedingungen können ein **Attribut** prüfen (`bedingung.attribut`), z. B. „Attribut personen über 1,5“.
+- `homebrain/schema`: Format des Regelwerks als JSON Schema (für KI-Vorschläge und Editoren).
+- `homebrain/katalog`: Sensorkatalog aller lesbaren Quellen mit Bereich, Geräteklasse, Einheit, Zuständen; mit `anonym: true` Platzhalter statt Kennungen und Namen (Zuordnung bleibt in Home Assistant).
+
 ## [0.3.0] - 2026-11-29
 ### Neu
 - **Einzelne Änderungen am Regelwerk** (nur Admin): `homebrain/aendern` (Felder eines Eintrags, z. B. Punkte oder `aktiv`), `homebrain/hinzufuegen`, `homebrain/entfernen`. Arten: `frage`, `hinweis`, `raum`, `ortsfrage`, `orthinweis`. Jede Änderung wird vor dem Speichern geprüft.

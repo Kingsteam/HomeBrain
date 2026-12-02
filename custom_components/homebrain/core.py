@@ -26,13 +26,9 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     ATTR_NACH,
-    ATTR_PERSONEN,
     ATTR_VON,
-    ORT_AUSSCHLUSS_AB,
-    ORT_GEDAECHTNIS_PUNKTE,
     ORT_TAKT_S,
     ORT_UNBEKANNT,
-    ORT_WECHSEL_PUNKTE,
     ORT_WEG,
     SIGNAL_FRAGE,
     UNBEKANNT,
@@ -52,7 +48,15 @@ def pruefe_bedingung(
     """
     if state is None or str(state.state).lower() in UNBEKANNT:
         return None, None
-    wert = state.state
+    if bedingung.attribut:
+        wert = state.attributes.get(bedingung.attribut)
+        if wert is None or str(wert).lower() in UNBEKANNT:
+            return None, None
+        # Attribute haben keinen eigenen Zeitstempel: „seit“ zählt ab der letzten Aktualisierung.
+        geaendert = state.last_updated
+    else:
+        wert = state.state
+        geaendert = state.last_changed
     art = bedingung.art
     if art == "zustand_ist":
         trifft = str(wert) == str(bedingung.wert)
@@ -67,7 +71,7 @@ def pruefe_bedingung(
         trifft = zahl > grenze if art == "zahl_ueber" else zahl < grenze
     if not trifft or bedingung.seit_mindestens_s <= 0:
         return trifft, None
-    seit = (jetzt - state.last_changed).total_seconds()
+    seit = (jetzt - geaendert).total_seconds()
     if seit >= bedingung.seit_mindestens_s:
         return True, None
     return False, bedingung.seit_mindestens_s - seit
@@ -226,7 +230,7 @@ class HomeBrainKern:
         for stand in self.orte.values():
             g = stand.gedaechtnis
             if stand.antwort == von or (g.raum == von and stand.antwort == ORT_UNBEKANNT):
-                g.merke(nach, jetzt, ORT_WECHSEL_PUNKTE)
+                g.merke(nach, jetzt, stand.frage.gewichte.raumwechsel)
 
     @callback
     def _ort_takt(self, _now: datetime) -> None:
@@ -250,9 +254,9 @@ class HomeBrainKern:
             belegt: bool | None = None
             personen: int | None = None
             if st is not None and str(st.state).lower() not in UNBEKANNT:
-                belegt = st.state == "on"
+                belegt = st.state == r.belegt_wert
                 try:
-                    personen = int(st.attributes[ATTR_PERSONEN])
+                    personen = int(st.attributes[r.personen_attribut]) if r.personen_attribut else None
                 except (KeyError, TypeError, ValueError):
                     personen = None
             lage.append(RaumLage(r.id, r.name, belegt, personen, tuple(r.nachbarn)))
@@ -272,12 +276,22 @@ class HomeBrainKern:
         for o in self.aktive_ortsfragen:
             stand = self.orte[o.id]
             weg_grund = None
-            for b in o.weg:
+            for b in o.weg_hart:
                 trifft, warten = self._bedingt(b, jetzt)
                 frueher(warten)
                 if trifft:
                     weg_grund = b.name
                     break
+            weg: list[OrtBeitrag] | None = None
+            weg_bekannt = False
+            if o.weg_gewogen:
+                weg = []
+                for b in o.weg_gewogen:
+                    trifft, warten = self._bedingt(b, jetzt)
+                    frueher(warten)
+                    weg_bekannt = weg_bekannt or trifft is not None
+                    if trifft:
+                        weg.append(OrtBeitrag(b.name, b.punkte or 0.0))
             hinweise: dict[str, list[OrtBeitrag]] = {}
             for h in self.regelwerk.orthinweise_fuer(o.id):
                 trifft, warten = pruefe_bedingung(h.bedingung, self.hass.states.get(h.quelle), jetzt)
@@ -294,11 +308,24 @@ class HomeBrainKern:
                     a = self.orte.get(andere)
                     if a and a.antwort in belegt:
                         sicher = a.ergebnis.sicherheit(a.antwort)
-                        if sicher >= ORT_AUSSCHLUSS_AB:
+                        if sicher >= o.gewichte.ausschluss_ab:
                             besetzt[a.antwort] = sicher
-            e = rechne_ort(lage, hinweise, stand.gedaechtnis, jetzt, o.halbwertszeit_s, weg_grund, besetzt)
+            e = rechne_ort(
+                lage,
+                hinweise,
+                stand.gedaechtnis,
+                jetzt,
+                o.halbwertszeit_s,
+                weg_grund,
+                besetzt,
+                gewichte=o.gewichte,
+                weg=weg,
+                weg_bekannt=weg_bekannt,
+            )
             stand.ergebnis = e
-            gewechselt = stand.zustand.aktualisiere(e, jetzt, 0.0 if start else o.mindestdauer_s)
+            gewechselt = stand.zustand.aktualisiere(
+                e, jetzt, 0.0 if start else o.mindestdauer_s, o.gewichte.wechsel_abstand
+            )
             frueher(stand.zustand.faellig_in(jetzt, o.mindestdauer_s))
             a = stand.antwort
             g = stand.gedaechtnis
@@ -308,7 +335,7 @@ class HomeBrainKern:
                 # neu hier oder hier gesehen: frisch merken, eine Bestätigung nicht abschwächen.
                 # Zeigt das Gedächtnis schon woanders hin (gemeldeter Raumwechsel), nicht zurücksetzen.
                 rest = g.wert(jetzt, o.halbwertszeit_s) if g.raum == a else 0.0
-                g.merke(a, jetzt, max(ORT_GEDAECHTNIS_PUNKTE, rest))
+                g.merke(a, jetzt, max(o.gewichte.gedaechtnis, rest))
             async_dispatcher_send(self.hass, SIGNAL_FRAGE.format(o.id))
         self._plane("ort", naechste, self.async_orte_neu_rechnen)
 
@@ -340,7 +367,7 @@ class HomeBrainKern:
         if raum == ORT_WEG:
             stand.gedaechtnis = Gedaechtnis()
         else:
-            stand.gedaechtnis.bestaetigt(raum, jetzt)
+            stand.gedaechtnis.bestaetigt(raum, jetzt, stand.frage.gewichte.meldung)
         self.async_orte_neu_rechnen()
         return eintrag
 

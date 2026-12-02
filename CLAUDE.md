@@ -3,13 +3,13 @@
 Weltmodell des Hauses als Home-Assistant-Integration (`custom_components/homebrain`, Anzeigename **HomeBrain**, großes H und B). Beantwortet Fragen mit Ja/Nein, Sicherheit und Grund. **Schaltet nie etwas.** Besitzer ist kein Entwickler: Deutsch, einfache Sprache.
 
 ## Stand
-0.3.0 (Zweig `phase-3-aendern`): Regelwerk, Rechenkern, Binärsensoren, Ortsfragen (`ort.py`), Dienst `homebrain.frage`, WebSocket-Befehle, Diagnose. Nur simuliert getestet.
+0.4.0 (Zweig `phase-4-gewichte`): alle Gewichte im Regelwerk, „weg“ gewogen, Attribut-Bedingungen, Schema und Sensorkatalog. Davor 0.3.0: Regelwerk, Rechenkern, Binärsensoren, Ortsfragen (`ort.py`), Dienst `homebrain.frage`, WebSocket-Befehle, Diagnose. Nur simuliert getestet.
 
 ## Regeln
 - Skill `ha-erweiterung` gilt: nie gegen die echte Installation entwickeln oder testen; keine Geheimnisse, keine persönlichen Daten, keine echten Entitätsnamen im Repo (auch nicht in Tests); kein Pull Request ohne Auftrag; auf Zweigen arbeiten, CI grün, dann Fast-Forward nach `main`.
 - Hausspezifisches Regelwerk liegt **nicht** hier, sondern im privaten Repo `Kingsteam/haus-privat` (`homebrain/`). Konzept und Entscheidungen: Haus-Repo `projekte/lernendes-haus/`.
 - „Weiß nicht“ zählt nie als „Nein“ (Grundregel, Tests dafür nicht abschwächen).
-- Grenzen des Regelwerks nur in `const.py`.
+- Grenzen des Regelwerks nur in `const.py`. Keine hausspezifische Logik und keine festen Gewichte im Code: neue Gewichte als Feld im Regelwerk (Vorgabe in `const.py`), Schema in `schema.py` mitziehen (Test `test_schema_kennt_alle_felder`).
 
 ## Aufbau
 | Datei | Inhalt |
@@ -24,7 +24,9 @@ Weltmodell des Hauses als Home-Assistant-Integration (`custom_components/homebra
 | `entity.py` | Geräte je Bereich |
 | `services.py` | Dienst `homebrain.frage` |
 | `aenderungen.py` | Einzel-Änderungen und Rücknahme (rein, ohne HA) |
-| `websocket.py` | `homebrain/regelwerk/*`, `aendern`, `hinzufuegen`, `entfernen`, `verlauf`, `zuruecknehmen`, `warum`, `inventar` |
+| `schema.py` | Regelwerk-Format als JSON Schema |
+| `katalog.py` | Sensorkatalog, Anonymisieren und Wiedereinsetzen (rein) |
+| `websocket.py` | `homebrain/regelwerk/*`, `aendern`, `hinzufuegen`, `entfernen`, `verlauf`, `zuruecknehmen`, `warum`, `inventar`, `schema`, `katalog` |
 
 ## Befehle
 ```bash

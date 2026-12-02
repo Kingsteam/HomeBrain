@@ -12,11 +12,19 @@ Eine Stelle, die alle Hinweise zusammenführt und Fragen über das Haus mit Ja/N
 - **Weiß nicht:** Eine Quelle `unavailable`/`unknown` zählt nie als Nein. Sind weniger als `mindest_hinweise` Quellen bekannt, gilt `daten_ok: false`, die Antwort ist die `vorgabe_ohne_daten`, die Sicherheit 50 %.
 - **Sicherheit** = Wahrscheinlichkeit der gegebenen Antwort, mindestens 50 %.
 
+## Grundsatz (ab 0.4)
+Der Code kennt nur allgemeine Bausteine (Punkte addieren, Softmax, Gedächtnis, Hysterese). **Alles Hausspezifische und jedes Gewicht steht im Regelwerk**; `const.py` enthält nur Vorgaben, Grenzen und technische Takte. So kann ein Regelwerk von Hand, über eine Oberfläche oder als KI-Vorschlag (Format: `homebrain/schema`, Quellen: `homebrain/katalog`) entstehen, ohne den Code zu ändern.
+
+## Ortsfragen: Rechnung
+- Harte Weg-Bedingung trifft zu → „weg“. Sonst Punkte je Raum: belegt/frei, Hinweise, Gedächtnis, Nachbar, Ausschluss.
+- Gewogene Weg-Hinweise: „weg“ tritt wie ein Raum an (`weg_grundwert` + Punkte).
+- „unbekannt“ mit 0 Punkten; Softmax; unter `min_wahrscheinlichkeit` → unbekannt; Wechsel nur mit `wechsel_abstand` Vorsprung und nach `mindestdauer_s`.
+
 ## Regelwerk (Daten, gespeichert in `.storage/homebrain.regelwerk`)
 - `fragen[]`: `id`, `name`, `beschreibung`, `bereich` (area_id oder leer = Haus), `startwert`, `kippen_ja`, `kippen_nein`, `mindestdauer_s`, `vorgabe_ohne_daten`, `mindest_hinweise`, `aktiv`.
-- `hinweise[]`: `id`, `frage`, `name`, `quelle` (entity_id), `bedingung` (`art`: `zustand_ist` | `zustand_nicht` | `zahl_ueber` | `zahl_unter`, `wert`, `seit_mindestens_s`), `punkte`, `aktiv`, `lernbar`, `herkunft`.
-- `raeume[]` (ab 0.2): `id` (area_id), `name`, `belegt` (entity_id, „on“ = belegt; optionales Attribut `personen`), `nachbarn[]`.
-- `ortsfragen[]`: `id`, `name`, `art` (`person` | `tier`), `beschreibung`, `weg[]` und `ausschluss_ausser[]` (je `name`, `quelle`, `bedingung`), `ausschluss[]` (frühere Ortsfragen), `halbwertszeit_s` (60–86400, Standard 1800), `mindestdauer_s`, `aktiv`.
+- `hinweise[]`: `id`, `frage`, `name`, `quelle` (entity_id), `bedingung` (`art`: `zustand_ist` | `zustand_nicht` | `zahl_ueber` | `zahl_unter`, `wert`, `seit_mindestens_s`, ab 0.4 `attribut`), `punkte`, `aktiv`, `lernbar`, `herkunft`.
+- `raeume[]` (ab 0.2): `id` (area_id), `name`, `belegt` (entity_id), `belegt_wert` (ab 0.4, Standard `on`), `personen_attribut` (ab 0.4, Standard `personen`), `nachbarn[]`.
+- `ortsfragen[]`: `id`, `name`, `art` (`person` | `tier`), `beschreibung`, `weg[]` und `ausschluss_ausser[]` (je `name`, `quelle`, `bedingung`; bei `weg` optional `punkte`: ohne = hart, mit = gewogen), `ausschluss[]` (frühere Ortsfragen), `halbwertszeit_s` (60–86400, Standard 1800), `mindestdauer_s`, `aktiv`, `gewichte` (ab 0.4: alle Grundgewichte, Vorgaben und Grenzen in `const.py`).
 - `raumwechsel[]` (ab 0.2.1): Ereignis-Entitäten mit den Attributen `von_id`, `nach_id` (Raum-Kennungen).
 - `orthinweise[]`: `id`, `ortsfrage`, `raum`, `name`, `quelle`, `bedingung`, `punkte`, `aktiv`, `herkunft`, `auch[]` (ab 0.2.2: Zusatzbedingungen, alle müssen zutreffen).
 - `version` steigt bei jedem Speichern; `geaendert_von`, `grund`.
@@ -26,7 +34,7 @@ Eine Stelle, die alle Hinweise zusammenführt und Fragen über das Haus mit Ja/N
 - Entität je Frage: `binary_sensor.homebrain_<frage>`, Attribute `sicherheit`, `wahrscheinlichkeit`, `grund`, `daten_ok`, `seit`, `hinweise` (nicht im Recorder).
 - Entität je Ortsfrage: `sensor.homebrain_<ortsfrage>` (Raum, `weg`, `unbekannt`), Attribute `raum_name`, `sicherheit`, `grund`, `seit`, `zuletzt_gesehen`, `kandidaten`, `rueckmeldungen`, `treffer`.
 - Dienst `homebrain.frage` (Antwort zurück), `homebrain.ort_melden` (Rückmeldung).
-- WebSocket: `homebrain/regelwerk/get`, `…/pruefen`, `…/setzen` (nur Admin, lädt neu), `homebrain/warum`, `homebrain/inventar`, `homebrain/rueckmeldungen`, `homebrain/aendern|hinzufuegen|entfernen|verlauf|zuruecknehmen` (ab 0.3; Schreiben nur Admin).
+- WebSocket: `homebrain/regelwerk/get`, `…/pruefen`, `…/setzen` (nur Admin, lädt neu), `homebrain/warum`, `homebrain/inventar`, `homebrain/rueckmeldungen`, `homebrain/aendern|hinzufuegen|entfernen|verlauf|zuruecknehmen` (ab 0.3; Schreiben nur Admin), `homebrain/schema` und `homebrain/katalog` (ab 0.4, Katalog optional anonym).
 
 ## Geplant
 Freie Formeln (Templates) als Baustein, weitere Bausteine (Vergleich zweier Werte, Änderung im Zeitraum, k von n, Zeit relativ), Zwischenzustände, Kontext mit Lebensdauer, Quellen aus Raumzonen (`raumzonen/1`, `hinweis/1`), Vorschläge (`vorschlag/1`, `rueckmeldung/1`), Labels und Inventar mit Nutzern, Oberfläche.

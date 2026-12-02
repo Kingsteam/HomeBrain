@@ -4,13 +4,17 @@ Rechnung ohne Home Assistant, damit sie sich direkt testen lässt. Der Kern
 (core.py) wertet die Quellen aus und übergibt hier nur fertige Werte.
 
 Ablauf je Ortsfrage:
-1. Trifft eine „weg“-Bedingung zu, ist die Antwort „weg“.
+1. Trifft eine harte „weg“-Bedingung zu (ohne Punkte), ist die Antwort „weg“.
 2. Sonst bekommt jeder Raum Punkte: belegt/frei, Hinweise, Gedächtnis
    (zuletzt hier, nimmt mit der Halbwertszeit ab), Nachbarraum,
    Ausschluss (dort ist allein schon jemand anderes).
-3. Dazu kommt die Möglichkeit „unbekannt“ mit 0 Punkten. Die Punkte werden
-   in Wahrscheinlichkeiten umgerechnet (Softmax). Der beste Raum gewinnt,
+3. Gibt es gewogene „weg“-Hinweise (mit Punkten), tritt „weg“ wie ein Raum
+   an: Grundwert plus die Punkte der zutreffenden Weg-Hinweise.
+4. Dazu kommt die Möglichkeit „unbekannt“ mit 0 Punkten. Die Punkte werden
+   in Wahrscheinlichkeiten umgerechnet (Softmax). Der beste Kandidat gewinnt,
    wenn er deutlich genug vorne liegt (Hysterese) und lange genug anliegt.
+
+Alle Gewichte kommen aus dem Regelwerk (`Gewichte` je Ortsfrage).
 """
 
 from __future__ import annotations
@@ -19,18 +23,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 import math
 
-from .const import (
-    ORT_AUSSCHLUSS_PUNKTE,
-    ORT_BELEGT_PUNKTE,
-    ORT_FREI_PUNKTE,
-    ORT_GEDAECHTNIS_PUNKTE,
-    ORT_MELDUNG_PUNKTE,
-    ORT_MIN_WAHRSCHEINLICHKEIT,
-    ORT_NACHBAR_PUNKTE,
-    ORT_UNBEKANNT,
-    ORT_WECHSEL_ABSTAND,
-    ORT_WEG,
-)
+from .const import ORT_GEWICHTE, ORT_UNBEKANNT, ORT_WEG, ORT_WEG_HART_SICHERHEIT
+from .regelwerk import Gewichte
 
 
 @dataclass
@@ -63,14 +57,14 @@ class OrtErgebnis:
     weg_grund: str = ""
 
     def sicherheit(self, antwort: str) -> float:
-        if antwort == ORT_WEG:
-            return 0.9 if self.ziel == ORT_WEG else 0.5
+        if antwort == ORT_WEG and ORT_WEG not in self.wahrscheinlichkeiten:
+            return ORT_WEG_HART_SICHERHEIT if self.ziel == ORT_WEG else 0.5
         if not self.daten_ok:
             return 0.0
         return self.wahrscheinlichkeiten.get(antwort, 0.0)
 
     def grund(self, antwort: str, namen: dict[str, str]) -> str:
-        if antwort == ORT_WEG:
+        if antwort == ORT_WEG and (self.weg_grund or ORT_WEG not in self.beitraege):
             return self.weg_grund or "weg"
         if not self.daten_ok:
             return "Keine Raumdaten verfügbar"
@@ -78,7 +72,8 @@ class OrtErgebnis:
             return "Kein Raum spricht deutlich dafür"
         teile = sorted(self.beitraege.get(antwort, []), key=lambda b: -abs(b.punkte))
         text = ", ".join(f"{b.name} ({b.punkte:+.1f})" for b in teile[:3] if b.punkte)
-        return f"{namen.get(antwort, antwort)}: {text}" if text else namen.get(antwort, antwort)
+        name = "weg" if antwort == ORT_WEG else namen.get(antwort, antwort)
+        return f"{name}: {text}" if text else name
 
     def kandidaten(self, namen: dict[str, str], anzahl: int = 3) -> list[dict[str, object]]:
         beste = sorted(self.wahrscheinlichkeiten.items(), key=lambda kv: -kv[1])[:anzahl]
@@ -91,7 +86,7 @@ class Gedaechtnis:
 
     raum: str | None = None
     zeit: datetime | None = None
-    punkte: float = ORT_GEDAECHTNIS_PUNKTE  # höher nach einer Bestätigung
+    punkte: float = ORT_GEWICHTE["gedaechtnis"]  # höher nach einer Bestätigung
 
     def wert(self, jetzt: datetime, halbwertszeit_s: float) -> float:
         if self.raum is None or self.zeit is None:
@@ -99,11 +94,11 @@ class Gedaechtnis:
         alter = max(0.0, (jetzt - self.zeit).total_seconds())
         return self.punkte * 0.5 ** (alter / max(halbwertszeit_s, 1.0))
 
-    def merke(self, raum: str, jetzt: datetime, punkte: float = ORT_GEDAECHTNIS_PUNKTE) -> None:
+    def merke(self, raum: str, jetzt: datetime, punkte: float = ORT_GEWICHTE["gedaechtnis"]) -> None:
         self.raum, self.zeit, self.punkte = raum, jetzt, punkte
 
-    def bestaetigt(self, raum: str, jetzt: datetime) -> None:
-        self.merke(raum, jetzt, ORT_MELDUNG_PUNKTE)
+    def bestaetigt(self, raum: str, jetzt: datetime, punkte: float = ORT_GEWICHTE["meldung"]) -> None:
+        self.merke(raum, jetzt, punkte)
 
 
 def softmax(punkte: dict[str, float]) -> dict[str, float]:
@@ -123,14 +118,20 @@ def rechne_ort(
     halbwertszeit_s: float,
     weg_grund: str | None = None,
     besetzt_von_anderen: dict[str, float] | None = None,
+    gewichte: Gewichte | None = None,
+    weg: list[OrtBeitrag] | None = None,
+    weg_bekannt: bool = False,
 ) -> OrtErgebnis:
     """Punkte je Raum und Wahrscheinlichkeiten.
 
     `hinweise`: zutreffende Hinweise je Raum. `besetzt_von_anderen`: Räume, in
     denen ein anderes Wesen (dessen Frage vorher gerechnet wurde) gerade sicher
-    ist, mit dessen Sicherheit. `weg_grund`: gesetzt, wenn eine „weg“-Bedingung
-    zutrifft.
+    ist, mit dessen Sicherheit. `weg_grund`: gesetzt, wenn eine harte
+    „weg“-Bedingung zutrifft. `weg`: zutreffende gewogene Weg-Hinweise; None,
+    wenn die Ortsfrage keine hat (dann tritt „weg“ nicht als Kandidat an).
+    `weg_bekannt`: mindestens eine Quelle der gewogenen Weg-Hinweise ist verfügbar.
     """
+    g = gewichte or Gewichte()
     if weg_grund:
         return OrtErgebnis(ORT_WEG, {}, {}, True, weg_grund)
     besetzt = besetzt_von_anderen or {}
@@ -144,23 +145,27 @@ def rechne_ort(
     for r in raeume:
         teile: list[OrtBeitrag] = []
         if r.belegt is True:
-            teile.append(OrtBeitrag(f"{r.name} belegt", ORT_BELEGT_PUNKTE))
+            teile.append(OrtBeitrag(f"{r.name} belegt", g.belegt))
         elif r.belegt is False:
-            teile.append(OrtBeitrag(f"{r.name} frei", ORT_FREI_PUNKTE))
+            teile.append(OrtBeitrag(f"{r.name} frei", g.frei))
         teile.extend(hinweise.get(r.raum, []))
         if r.raum == gedaechtnis.raum and erinnert > 0.05:
             teile.append(OrtBeitrag("zuletzt hier", erinnert))
         elif r.raum in nachbarn_vom_letzten and r.belegt:
-            teile.append(OrtBeitrag("Nachbarraum", ORT_NACHBAR_PUNKTE))
+            teile.append(OrtBeitrag("Nachbarraum", g.nachbar))
         if r.raum in besetzt and (r.personen is None or r.personen <= 1):
-            teile.append(OrtBeitrag("dort ist schon jemand anderes", ORT_AUSSCHLUSS_PUNKTE))
+            teile.append(OrtBeitrag("dort ist schon jemand anderes", g.ausschluss))
         punkte[r.raum] = sum(t.punkte for t in teile)
         beitraege[r.raum] = teile
-    daten_ok = any(r.belegt is not None for r in raeume) or erinnert > 0.05
+    daten_ok = any(r.belegt is not None for r in raeume) or erinnert > 0.05 or weg_bekannt
+    if weg is not None:
+        teile = [OrtBeitrag("Grundannahme", g.weg_grundwert), *weg]
+        punkte[ORT_WEG] = sum(t.punkte for t in teile)
+        beitraege[ORT_WEG] = teile
     punkte[ORT_UNBEKANNT] = 0.0
     p = softmax(punkte)
     ziel = max(p, key=p.get) if p else ORT_UNBEKANNT
-    if ziel != ORT_UNBEKANNT and p[ziel] < ORT_MIN_WAHRSCHEINLICHKEIT:
+    if ziel != ORT_UNBEKANNT and p[ziel] < g.min_wahrscheinlichkeit:
         ziel = ORT_UNBEKANNT
     if not daten_ok:
         ziel = ORT_UNBEKANNT
@@ -177,19 +182,25 @@ class OrtZustand:
     kandidat_seit: datetime | None = None
     letzte: OrtErgebnis | None = field(default=None, repr=False)
 
-    def _soll_wechseln(self, e: OrtErgebnis) -> bool:
+    def _soll_wechseln(self, e: OrtErgebnis, abstand: float) -> bool:
         if e.ziel == self.antwort:
             return False
         if e.ziel in (ORT_WEG, ORT_UNBEKANNT) or self.antwort in (ORT_WEG, ORT_UNBEKANNT):
             return True
         neu = e.wahrscheinlichkeiten.get(e.ziel, 0.0)
         alt = e.wahrscheinlichkeiten.get(self.antwort, 0.0)
-        return neu - alt >= ORT_WECHSEL_ABSTAND
+        return neu - alt >= abstand
 
-    def aktualisiere(self, e: OrtErgebnis, jetzt: datetime, mindestdauer_s: float) -> bool:
+    def aktualisiere(
+        self,
+        e: OrtErgebnis,
+        jetzt: datetime,
+        mindestdauer_s: float,
+        abstand: float = ORT_GEWICHTE["wechsel_abstand"],
+    ) -> bool:
         """Gibt True zurück, wenn sich die Antwort ändert."""
         self.letzte = e
-        if not self._soll_wechseln(e):
+        if not self._soll_wechseln(e, abstand):
             self.kandidat = self.kandidat_seit = None
             return False
         if self.kandidat != e.ziel:

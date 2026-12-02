@@ -12,11 +12,14 @@ import voluptuous as vol
 
 from . import aenderungen as ae
 from .const import DOMAIN, MAX_VERLAUF
+from .katalog import anonymisiere, baue_katalog
 from .regelwerk import Regelwerk
+from .schema import regelwerk_schema
 
 _REGISTRIERT = f"{DOMAIN}_ws_registriert"
 _SPERRE = f"{DOMAIN}_speichern"
 _ART = vol.In(list(ae.ARTEN))
+ZUORDNUNG = f"{DOMAIN}_katalog_zuordnung"  # Platzhalter → entity_id, nur im Speicher
 
 
 def async_setup_websocket(hass: HomeAssistant) -> None:
@@ -35,6 +38,8 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
         ws_entfernen,
         ws_verlauf,
         ws_zuruecknehmen,
+        ws_schema,
+        ws_katalog,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -304,3 +309,53 @@ def ws_inventar(hass: HomeAssistant, connection: websocket_api.ActiveConnection,
 def ws_rueckmeldungen(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
     if e := _eintrag(hass, connection, msg["id"]):
         connection.send_result(msg["id"], e.runtime_data.rueckmeldungen)
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/schema"})
+@callback
+def ws_schema(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Format des Regelwerks als JSON Schema (für KI-Vorschläge und Editoren)."""
+    connection.send_result(msg["id"], regelwerk_schema())
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/katalog", vol.Optional("anonym", default=False): bool}
+)
+@callback
+def ws_katalog(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Sensorkatalog: alle Quellen, die ein Regelwerk nutzen kann.
+
+    Mit `anonym`: Platzhalter statt Kennungen und Namen (für die KI); die
+    Zuordnung bleibt nur im Speicher von Home Assistant.
+    """
+    from homeassistant.helpers import area_registry as ar
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+
+    if not (e := _eintrag(hass, connection, msg["id"])):
+        return
+    ent_reg, dev_reg, area_reg = er.async_get(hass), dr.async_get(hass), ar.async_get(hass)
+    eintraege: list[dict[str, Any]] = []
+    for st in hass.states.async_all():
+        bereich = None
+        if (eintrag := ent_reg.async_get(st.entity_id)) is not None:
+            area_id = eintrag.area_id
+            if area_id is None and eintrag.device_id and (dev := dev_reg.async_get(eintrag.device_id)):
+                area_id = dev.area_id
+            if area_id and (area := area_reg.async_get_area(area_id)):
+                bereich = area.id
+        eintraege.append(
+            {
+                "entity_id": st.entity_id,
+                "name": st.name,
+                "bereich": bereich,
+                "attributes": dict(st.attributes),
+            }
+        )
+    katalog = baue_katalog(eintraege, e.runtime_data.kern.regelwerk.quellen())
+    if not msg["anonym"]:
+        connection.send_result(msg["id"], {"quellen": [q.to_dict() for q in katalog]})
+        return
+    quellen, zuordnung = anonymisiere(katalog)
+    hass.data[ZUORDNUNG] = zuordnung
+    connection.send_result(msg["id"], {"quellen": quellen})
