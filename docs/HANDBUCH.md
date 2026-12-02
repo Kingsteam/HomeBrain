@@ -66,6 +66,9 @@ Der Reiter „Netz“ zeigt das Regelwerk als Grafik:
 - **Gestrichelte Linien** sind Voraussetzungen: Eine Kante des unteren Knotens zählt nur, wenn der obere zutrifft („nur wenn“) oder nicht zutrifft („nur wenn nicht“).
 - **Punkte im Kasten** sind die Sensoren dieses Knotens. Blau: spricht gerade dafür. Orange: dagegen. Leer: gibt gerade nichts. Gestrichelt: ruht, weil die Voraussetzung nicht zutrifft. Eckig: weiß nicht. Anklicken öffnet die Kante.
 - **„Stehen noch für sich“:** Knoten, die mit keinem anderen verbunden sind. Je mehr hier stehen, desto weniger Netz hat das Regelwerk.
+- **Breite (ab 0.9.1):** Das Netz nutzt den ganzen Schirm. Hat eine Stufe mehr Knoten, als nebeneinander passen, stehen sie in zwei oder mehr Reihen. Die Einstellungen erscheinen als Blatt rechts (schmal: unten), sobald etwas gewählt ist; Escape oder „Schließen“ blendet es aus.
+- **Namen:** Sensoren stehen mit ihrem Namen aus Home Assistant da. Die technische Kennung zeigt der Tooltip.
+- **Viele Eingänge:** Bei Knoten mit mehr als sechs Eingängen erscheinen die Schilder erst, wenn der Knoten gewählt ist. Alle Gewichte stehen rechts unter „Eingänge“.
 
 So verknüpfst du von Hand:
 1. Frage anklicken, rechts unter „Auf einem anderen Knoten aufbauen“ einen Knoten wählen, „Verknüpfen“. Es entsteht eine Kante mit +2; das Gewicht stellst du gleich danach ein.

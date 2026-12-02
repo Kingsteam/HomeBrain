@@ -191,20 +191,36 @@ function netzGraf(D, M, K) {
 function vNetz(D, U) {
   const M = modell(D.netz), K = kanten(M), { kn, liste, li } = netzGraf(D, M, K);
   if (!liste.length) return `<section class="karte">${leer('Das Regelwerk ist leer. Unter „KI-Dialog“ lässt sich ein Anfang finden.')}</section>`;
-  const B = 184, REIHE = 84, JE = 9, AB = 22, DB = 18;
-  liste.forEach((o) => { const r = Math.ceil(o.punkte.length / JE); o.h = 46 + (r ? r * 17 + 3 : 0); });
+  const B = 232, REIHE = 76, AB = 20, DB = 10, VIELE = 6, JE = Math.floor((B - 18) / 17);
+  /* Höhe aus der Textlänge: Name bis drei Zeilen, Zustand bricht um statt abgeschnitten zu werden. */
+  const zeilen = (t, n) => Math.max(1, Math.ceil(String(t || '').length / n));
+  liste.forEach((o) => { const r = Math.ceil(o.punkte.length / JE); o.h = 14 + Math.min(3, zeilen(o.name, 24)) * 19 + zeilen(o.st, 26) * 17 + (r ? r * 17 + 6 : 2); });
   /* Verknüpfte Knoten in Reihen von oben nach unten: oben, was nah am Sensor ist, darunter, was daraus schließt.
      Die Reihenfolge in der Reihe folgt den Nachbarn (weniger Kreuzungen). */
   const netz = liste.filter((o) => !o.frei), frei = liste.filter((o) => o.frei);
-  const lagen = []; netz.forEach((o) => (lagen[o.stufe] = lagen[o.stufe] || []).push(o));
-  for (let i = 0; i < lagen.length; i++) lagen[i] = lagen[i] || [];
+  /* Das Netz nutzt die ganze Breite. Eine Stufe mit mehr Knoten, als nebeneinander passen, wird auf mehrere Reihen
+     verteilt: unten die Knoten, deren Ziel gleich darunter liegt, oben die mit weiten Wegen. */
+  const FL = Math.max(B + 16, (U.breite || 1232) - 34), proReihe = Math.max(1, Math.floor((FL - 16 + AB) / (B + AB)));
+  const naechste = {}; li.forEach((k) => { naechste[k.von] = Math.min(naechste[k.von] === undefined ? Infinity : naechste[k.von], kn[k.nach].stufe); });
+  const stufenL = []; netz.forEach((o) => (stufenL[o.stufe] = stufenL[o.stufe] || []).push(o));
+  const lagen = [];
+  /* Linien, die durch eine Stufe nur hindurchlaufen (oder aus ihr in eine geteilte Reihe), brauchen auch Platz. */
+  const durch = (s) => li.filter((k) => kn[k.von].stufe <= s && kn[k.nach].stufe > s && !(kn[k.von].stufe === s && kn[k.nach].stufe === s + 1)).length;
+  stufenL.forEach((l, st) => {
+    if (!l || !l.length) return;
+    const passt = Math.max(1, Math.min(proReihe, Math.floor((FL - 16 + AB - durch(st) * (DB + 4)) / (B + AB))));
+    if (l.length <= passt) { lagen.push(l); return; }
+    const fern = (o) => (naechste[o.id] === undefined ? Infinity : naechste[o.id]);
+    const s = [...l].sort((a, b) => fern(b) - fern(a)), n = Math.ceil(s.length / Math.ceil(s.length / passt));
+    for (let i = 0; i < s.length; i += n) lagen.push(s.slice(i, i + n));
+  });
+  lagen.forEach((l, i) => l.forEach((o) => { o.reihe = i; }));
   /* Eine Linie über mehrere Reihen bekommt in jeder Reihe dazwischen einen Platz: So läuft sie an den Knoten vorbei, nicht durch sie. */
   const teil = [];
   li.forEach((k) => {
     let von = k.von; k.weg = [];
     k.text = k.typ === 'nurwenn' ? k.label + (k.n > 1 ? ` (${k.n} Kanten)` : '') : k.label || (k.typ === 'eingang' ? 'Eingang' : k.typ === 'tor' ? 'Tor' : '');
-    const letzte = kn[k.nach].stufe - 1;
-    for (let i = kn[k.von].stufe + 1; i < kn[k.nach].stufe; i++) { const d = { id: `d:${k.id}:${i}`, leer: true, h: 18, b: i === letzte && k.text ? Math.round(k.text.length * 5.7 + 14) : DB }; lagen[i].push(d); k.weg.push(d); teil.push({ von, nach: d.id }); von = d.id; }
+    for (let i = kn[k.von].reihe + 1; i < kn[k.nach].reihe; i++) { const d = { id: `d:${k.id}:${i}`, leer: true, h: 18, b: DB }; lagen[i].push(d); k.weg.push(d); teil.push({ von, nach: d.id }); von = d.id; }
     teil.push({ von, nach: k.nach });
   });
   const rang = {}, setze = () => lagen.forEach((l) => l.forEach((o, i) => (rang[o.id] = l.length > 1 ? i / (l.length - 1) : 0.5)));
@@ -214,10 +230,10 @@ function vNetz(D, U) {
     for (let i = 1; i < lagen.length; i++) { const m = new Map(lagen[i].map((o) => [o, mitte(o, true)])); lagen[i].sort((a, b) => m.get(a) - m.get(b)); setze(); }
     for (let i = lagen.length - 2; i >= 0; i--) { const m = new Map(lagen[i].map((o) => [o, mitte(o, false)])); lagen[i].sort((a, b) => m.get(a) - m.get(b)); setze(); }
   }
-  const SP = 4, breite = (n) => n * B + Math.max(0, n - 1) * AB, OBEN = 8, lb = (l) => l.reduce((s, o) => s + (o.b || B), 0) + Math.max(0, l.length - 1) * AB;
-  const BR = Math.max(...lagen.map(lb), breite(Math.min(SP, frei.length)), B) + 16;
+  const SP = proReihe, breite = (n) => n * B + Math.max(0, n - 1) * AB, OBEN = 8, luecke = (a, b) => (a.leer && b.leer ? 4 : a.leer || b.leer ? 10 : AB), lb = (l) => l.reduce((s, o, i) => s + (o.b || B) + (i ? luecke(l[i - 1], o) : 0), 0);
+  const BR = Math.max(...lagen.map(lb), breite(Math.min(SP, frei.length)), B, FL - 16) + 16;
   let y0 = OBEN;
-  lagen.forEach((l) => { const h = Math.max(...l.map((o) => o.h)); let x = (BR - lb(l)) / 2; l.forEach((o) => { o.x = x; o.y = y0 + (h - o.h) / 2; o.ry = y0; o.rh = h; x += (o.b || B) + AB; }); y0 += h + REIHE; });
+  lagen.forEach((l) => { const h = Math.max(...l.map((o) => o.h)); let x = (BR - lb(l)) / 2; l.forEach((o, i) => { o.x = x; o.y = y0 + (h - o.h) / 2; o.ry = y0; o.rh = h; x += (o.b || B) + (l[i + 1] ? luecke(o, l[i + 1]) : 0); }); y0 += h + REIHE; });
   /* Knoten ohne Verbindung stehen darunter. */
   const freiOben = netz.length ? y0 - REIHE + 48 : OBEN + 26;
   let unten = netz.length ? y0 - REIHE : 0;
@@ -235,7 +251,6 @@ function vNetz(D, U) {
   let pfade = '', pillen = '';
   liste.forEach((o) => {
     const ein = li.filter((k) => k.nach === o.id).sort((a, b) => kn[a.von].cx - kn[b.von].cx);
-    const kurz = ein.filter((k) => !k.weg.length);
     ein.forEach((k, i) => {
       const q = kn[k.von], aus = li.filter((x) => x.von === q.id).sort((a, b) => kn[a.nach].cx - kn[b.nach].cx), j = aus.indexOf(k);
       const x1 = q.x + (B * (j + 1)) / (aus.length + 1), y1 = q.y + q.h, x2 = o.x + (B * (i + 1)) / (ein.length + 1), y2 = o.y - 8;
@@ -247,11 +262,12 @@ function vNetz(D, U) {
       const lx = ax, ly = ay, c = bogen(x2, y2);
       pfade += `<path class="${kl}" style="stroke-width:${r1(dick)}" d="${d}"/><path class="${kl} spitze" d="M${r1(x2)},${r1(y2 + 8)} l-4.5,-9 h9 z"/>`;
       const text = k.text;
-      if (!text) return;
+      /* Bei Knoten mit vielen Eingängen erscheinen die Schilder erst, wenn der Knoten oder die Kante gewählt ist. */
+      if (!text || (ein.length > VIELE && !anK.has(k.id))) return;
       /* Schild auf der Linie; bei mehreren Linien in denselben Knoten versetzt, damit sich die Schilder nicht decken. */
-      const t = (kurz.indexOf(k) + 1) / (kurz.length + 1), u = 1 - t, bz = (a, b2, c2, d) => u * u * u * a + 3 * u * u * t * b2 + 3 * u * t * t * c2 + t * t * t * d;
-      /* Lange Linien tragen ihr Schild am freien Platz der Zwischenreihe, kurze auf dem Bogen. */
-      const zw = k.weg[k.weg.length - 1], bw = Math.round(text.length * 5.7 + 14), mx = zw ? zw.x + zw.b / 2 : bz(lx, lx, x2, x2), my = zw ? zw.ry + zw.rh / 2 : bz(ly, ly + c, y2 - c, y2), x = mx - bw / 2;
+      const t = ein.length > VIELE ? 0.1 + (0.8 * (i + 1)) / (ein.length + 1) : 0.25 + (0.5 * (i + 1)) / (ein.length + 1), u = 1 - t, bz = (a, b2, c2, d) => u * u * u * a + 3 * u * u * t * b2 + 3 * u * t * t * c2 + t * t * t * d;
+      /* Das Schild sitzt auf dem letzten Bogen vor dem Ziel, so brauchen lange Linien keinen breiten Platz in den Reihen dazwischen. */
+      const bw = Math.round(text.length * 5.9 + 12), mx = bz(lx, lx, x2, x2), my = bz(ly, ly + c, y2 - c, y2), x = mx - bw / 2;
       const klick = k.hid ? `data-a="wahl" data-typ="kante" data-id="${esc(k.hid)}"` : `data-a="wahl" data-typ="${o.typ}" data-id="${esc(o.wid)}"`;
       pillen += `<g class="pille pille-${k.typ}${k.gruppe ? ' gr' : ''}${anK.has(k.id) ? ' an' : ''}${w && w.typ === 'kante' && w.id === k.hid ? ' sel' : ''}${k.aus ? ' aus' : ''}" ${klick} tabindex="0" role="button" aria-label="Verbindung ${esc(q.name)} nach ${esc(o.name)}, ${esc(text)}"><title>${esc(q.name)} → ${esc(o.name)}${k.gruppe ? ', Gruppe ' + esc(k.gruppe) : ''}${k.aus ? ', abgeschaltet' : ''}</title><rect x="${r1(x)}" y="${r1(my - 8)}" width="${bw}" height="16" rx="8"/><text x="${r1(mx)}" y="${r1(my + 3.6)}" text-anchor="middle">${esc(text)}</text></g>`;
     });
@@ -264,23 +280,23 @@ function vNetz(D, U) {
   const sensoren = liste.reduce((s, o) => s + o.punkte.length, 0);
   const freiKopf = frei.length ? `<span class="spalte-kopf" style="left:8px;top:${freiOben - 22}px">${netz.length ? 'Stehen noch für sich (mit keinem anderen Knoten verknüpft)' : 'Noch ist kein Knoten mit einem anderen verknüpft'}</span>` : '';
   return `<div class="netz-layout"><section class="karte"><header><h2>Schlussnetz</h2><small>${liste.length} Knoten, ${li.length} Verbindungen, ${sensoren} Sensoren</small></header>
-    <div class="karte-in"><div class="legende"><span>Linie: Ein Knoten baut auf einem anderen auf (blau stützt, orange spricht dagegen). Schild anklicken: Gewicht ändern</span><span><i class="lg-nw"></i>gestrichelt: zählt nur, wenn der Knoten davor zutrifft</span><span><b class="sp sp-pos"></b>Sensor spricht gerade dafür</span><span><b class="sp sp-neg"></b>dagegen</span><span><b class="sp sp-null"></b>gibt gerade nichts</span><span><b class="sp sp-ruht"></b>ruht</span><span><b class="sp sp-unb"></b>weiß nicht</span></div>
+    <div class="karte-in"><details class="hilfe" id="netz-hilfe"><summary>So wird gerechnet</summary><p class="klein">Einen Kasten, einen Sensorpunkt oder ein Schild anklicken: Rechts erscheinen die Einstellungen. Jede Kante gibt Punkte von −10 bis +10: einen Wert, wenn die Quelle zutrifft, und einen, wenn sie nicht zutrifft. „Weiß nicht“ gibt nie Punkte. Die Summe wird zur Wahrscheinlichkeit: 0 Punkte sind 50 %, +3 sind 95 %, −3 sind 5 %.</p></details><div class="legende"><span>Linie: Ein Knoten baut auf einem anderen auf (blau stützt, orange spricht dagegen). Schild anklicken: Gewicht ändern. Bei Knoten mit vielen Eingängen erscheinen die Schilder, wenn du den Knoten anklickst</span><span><i class="lg-nw"></i>gestrichelt: zählt nur, wenn der Knoten davor zutrifft</span><span><b class="sp sp-pos"></b>Sensor spricht gerade dafür</span><span><b class="sp sp-neg"></b>dagegen</span><span><b class="sp sp-null"></b>gibt gerade nichts</span><span><b class="sp sp-ruht"></b>ruht</span><span><b class="sp sp-unb"></b>weiß nicht</span></div>
     <div class="rollen" id="netz-rahmen"><div class="netz${w ? ' hat-wahl' : ''}" style="width:${r1(BR)}px;height:${r1(HO)}px">
       <svg class="netz-svg" width="${r1(BR)}" height="${r1(HO)}" role="group" aria-label="Verbindungen des Schlussnetzes">${pfade}${pillen}</svg>
       ${freiKopf}${knoten}
     </div></div></div></section>
-    <aside class="karte editor" id="editor"><div class="karte-in">${vEditor(D, U, M, K)}</div></aside></div>`;
+    ${w ? `<aside class="karte editor" id="editor" aria-label="Einstellungen"><div class="karte-in">${vEditor(D, U, M, K)}</div></aside>` : ''}</div>`;
 }
 function regler(e, text, wert, min, max, step, anz) { return `<div class="regler"><label for="r-${e}">${esc(text)}<output id="o-${e}">${esc(anz)}</output></label><input type="range" id="r-${e}" data-e="${e}" min="${min}" max="${max}" step="${step}" value="${esc(wert)}"></div>`; }
 function zahlFeld(e, text, wert, einheit, step) { return `<div class="feld"><label class="fl" for="n-${e}">${esc(text)}</label><span class="mit-einheit"><input type="number" id="n-${e}" data-e="${e}" value="${esc(wert)}" step="${step || 1}">${einheit ? `<span>${esc(einheit)}</span>` : ''}</span></div>`; }
 const SCHLUSS = (U) => `<div class="knoepfe"><button class="k haupt" data-a="uebernehmen"${U.laeuft ? ' disabled' : ''}>Übernehmen</button><button class="k" data-a="pruefen"${U.laeuft ? ' disabled' : ''}>${U.laeuft ? 'Rechnet …' : 'Prüfen (Nachrechner, 7 Tage)'}</button><button class="k leise" data-a="schliessen">Schließen</button></div>`;
-function kListe(titel, ks, M, raus, kn) {
+function kListe(titel, ks, M, raus, Q) {
   if (!ks.length) return '';
-  const nm = (id) => { const t = id.slice(0, 1), w = id.slice(2); return t === 'q' ? w : M.namen[w] || w; };
+  const nm = (id) => { const t = id.slice(0, 1), w = id.slice(2); return t === 'q' ? (Q && Q[w] && Q[w].name) || w : M.namen[w] || w; };
   return `<h4>${titel}</h4><ul class="kliste">${ks.map((k) => `<li><span>${esc(nm(raus ? k.nach : k.von))}</span><span>${esc(k.label || (k.typ === 'eingang' ? 'Eingang' : k.typ))}</span></li>`).join('')}</ul>`;
 }
 function vEditor(D, U, M, K) {
-  const w = U.wahl;
+  const w = U.wahl, Q = (D.netz && D.netz.quellen) || {}, qn = (id) => kiQuelleName(D, id);
   if (!w) return `<h3>Nichts ausgewählt</h3><p class="klein">Ein Zahlenschild an einer Kante anklicken, um das Gewicht zu ändern. Einen Kasten anklicken, um seine Einstellungen zu sehen.</p>
     <h4>So wird gerechnet</h4><p class="klein">Jede Kante gibt Punkte von −10 bis +10: einen Wert, wenn die Quelle zutrifft, und einen, wenn sie nicht zutrifft. „Weiß nicht“ gibt nie Punkte. Die Summe wird zur Wahrscheinlichkeit: 0 Punkte sind 50 %, +3 sind 95 %, −3 sind 5 %.</p>`;
   const json = (o) => `<details class="json"><summary>Als JSON ansehen</summary><pre>${esc(JSON.stringify(o, null, 1))}</pre></details>`;
@@ -288,7 +304,7 @@ function vEditor(D, U, M, K) {
   const E = U.entwurf, vgl = E && E.vergleich ? `<h4>Nachrechner, letzte 7 Tage</h4>${vergleichTabelle(M, E.vergleich, E.knoten)}` : E && E.fehler ? `<p class="hinweis schlecht">${esc(E.fehler)}</p>` : '';
   if (w.typ === 'quelle') {
     const q = ((D.netz && D.netz.quellen) || {})[w.id];
-    return `<h4>Sensor</h4><h3>${esc((q && q.name) || w.id)}</h3><code>${esc(w.id)}</code><p>${q ? 'Zustand: ' + esc(q.zustand) : 'Diese Quelle gibt es in Home Assistant nicht.'}</p>${kListe('Geht ein in', K.filter((k) => k.von === 'q:' + w.id), M, true)}<p class="klein">Gesundheit und Bewertung stehen unter „Messpunkte“.</p>${zu}`;
+    return `<h4>Sensor</h4><h3 title="${esc(w.id)}">${esc((q && q.name) || w.id)}</h3><p>${q ? 'Zustand: ' + esc(q.zustand) : 'Diese Quelle gibt es in Home Assistant nicht.'}</p>${kListe('Geht ein in', K.filter((k) => k.von === 'q:' + w.id), M, true, Q)}<p class="klein">Gesundheit und Bewertung stehen unter „Messpunkte“.</p>${zu}`;
   }
   if (w.typ === 'kante') {
     const h = M.L('hinweise').find((x) => x.id === w.id);
@@ -302,7 +318,7 @@ function vEditor(D, U, M, K) {
       : `<div class="feld"><label class="fl" for="s-nw">Voraussetzung: Diese Kante zählt nur, wenn …</label><select id="s-nw" data-e="nw">${opt('', 'immer (keine Voraussetzung)')}${wahl.map(([q, n]) => opt(q + '|on', `„${n}“ zutrifft`) + opt(q + '|off', `„${n}“ nicht zutrifft`)).join('')}</select><p class="klein">So wird aus Knoten ein Netz: Erst wenn der andere Knoten zutrifft, ist dieser Messpunkt interessant. Sonst ruht die Kante. Je sicherer der andere Knoten, desto mehr zählt sie.</p></div>`;
     const weg = U.weg === h.id ? `<div class="rueck"><span>Kante wirklich entfernen?</span><button class="k" data-a="kante-weg" data-id="${esc(h.id)}" data-ja="1">Ja, entfernen</button><button class="k leise" data-a="kante-weg" data-id="">Nein</button></div>` : `<div class="knoepfe"><button class="k leise" data-a="kante-weg" data-id="${esc(h.id)}">Kante entfernen</button></div>`;
     const zahl = h.bedingung && (h.bedingung.art === 'zahl_ueber' || h.bedingung.art === 'zahl_unter');
-    return `<h4>Kante</h4><p class="weg">Von <b>${esc(h.name || h.quelle)}</b> nach <b>${esc(M.namen[h.frage] || h.frage)}</b></p><code>${esc(h.quelle)}</code>
+    return `<h4>Kante</h4><p class="weg">Von <b>${esc(h.name || qn(h.quelle))}</b> nach <b>${esc(M.namen[h.frage] || h.frage)}</b></p><p class="klein" title="${esc(h.quelle)}">Quelle: ${esc(qn(h.quelle))}</p>
       ${regler('punkte', 'Punkte, wenn es zutrifft', f.punkte, -10, 10, 0.5, pkt(f.punkte))}
       ${regler('punkte_nein', 'Punkte, wenn es nicht zutrifft', f.punkte_nein, -10, 10, 0.5, pkt(f.punkte_nein))}
       <div class="feld"><label class="fl" for="t-gruppe">Gruppe (in einer Gruppe zählt nur die stärkste Kante)</label><input type="text" id="t-gruppe" data-e="gruppe" list="gruppen" value="${esc(f.gruppe || '')}" placeholder="keine Gruppe"><datalist id="gruppen">${gruppen.map((g) => `<option value="${esc(g)}">`).join('')}</datalist></div>
@@ -317,18 +333,18 @@ function vEditor(D, U, M, K) {
     const s = ((D.netz && D.netz.merkmale) || {})[m.id] || {};
     const ARTEN = { bedingung: 'Bedingung mit Nachwirkung', mindestens: 'Kombination (k von n)', zaehler: 'Zähler', folge: 'Muster: Ablauf in Schritten', uhrzeit: 'Tageszeit' };
     let mitte = '';
-    if (m.art === 'folge' || m.art === 'mindestens') mitte += `<div class="feld"><span class="fl">${m.art === 'folge' ? 'Schritte in dieser Reihenfolge' : `Mindestens ${esc(m.anzahl)} davon`}</span><ol class="schritte">${(m.teile || []).map((t) => `<li>${esc(t.name || t.quelle)}</li>`).join('')}</ol></div>`;
-    if ((m.ohne || []).length) mitte += `<div class="feld"><span class="fl">Bricht ab bei</span><div class="chips">${m.ohne.map((t) => `<span class="chip">${esc(t.name || t.quelle)}</span>`).join('')}</div></div>`;
+    if (m.art === 'folge' || m.art === 'mindestens') mitte += `<div class="feld"><span class="fl">${m.art === 'folge' ? 'Schritte in dieser Reihenfolge' : `Mindestens ${esc(m.anzahl)} davon`}</span><ol class="schritte">${(m.teile || []).map((t) => `<li title="${esc(t.quelle)}">${esc(qn(t.quelle))}</li>`).join('')}</ol></div>`;
+    if ((m.ohne || []).length) mitte += `<div class="feld"><span class="fl">Bricht ab bei</span><div class="chips">${m.ohne.map((t) => `<span class="chip" title="${esc(t.quelle)}">${esc(qn(t.quelle))}</span>`).join('')}</div></div>`;
     if (m.art === 'uhrzeit') mitte += `<p>Von ${esc(m.von)} bis ${esc(m.bis)}${(m.tage || []).length ? ', nur an ' + m.tage.map((t) => ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][t]).join(', ') : ''}</p>`;
     if (m.innerhalb_s) mitte += `<p class="klein">Zeitfenster: ${dauer(m.innerhalb_s)}</p>`;
     if (m.nachwirkung_s) mitte += `<p class="klein">Wirkt nach: ${dauer(m.nachwirkung_s)}</p>`;
     return `<h4>Merkmal: ${esc(ARTEN[m.art] || m.art)}</h4><h3>${esc(m.name || m.id)}</h3><p class="klein">Kennung <code>${esc(m.id)}</code> · Jetzt: ${esc(s.grund || 'unbekannt')}</p>${mitte}
-      ${kListe('Eingänge', K.filter((k) => k.nach === 'm:' + m.id), M)}${kListe('Wird verwendet von', K.filter((k) => k.von === 'm:' + m.id), M, true)}${json(m)}${zu}`;
+      ${kListe('Eingänge', K.filter((k) => k.nach === 'm:' + m.id), M, false, Q)}${kListe('Wird verwendet von', K.filter((k) => k.von === 'm:' + m.id), M, true, Q)}${json(m)}${zu}`;
   }
   const n = M.knoten(w.id), art = M.art[w.id];
   if (!n) return `<p>Diesen Knoten gibt es nicht mehr.</p>${zu}`;
   const kopf = `<h4>${art === 'frage' ? 'Frage: Ja oder Nein' : art === 'ortsfrage' ? 'Ortsfrage: in welchem Raum' : 'Zustandsknoten: genau ein Wert gilt'}</h4><h3>${esc(n.name || n.id)}</h3><p class="klein">Kennung <code>${esc(n.id)}</code></p>`;
-  const listen = kListe('Eingänge', K.filter((k) => k.nach === 'k:' + n.id), M) + kListe('Wird verwendet von', K.filter((k) => k.von === 'k:' + n.id), M, true);
+  const listen = kListe('Eingänge', K.filter((k) => k.nach === 'k:' + n.id), M, false, Q) + kListe('Wird verwendet von', K.filter((k) => k.von === 'k:' + n.id), M, true, Q);
   if (art === 'frage' && E) {
     const f = E.f, beide = f.kosten_falsch_ja > 0 && f.kosten_falsch_nein > 0;
     const grenze = beide ? Math.min(98, Math.max(2, Math.round((100 * f.kosten_falsch_ja) / (f.kosten_falsch_ja + f.kosten_falsch_nein) + 5))) : n.kippen_ja;
@@ -344,10 +360,10 @@ function vEditor(D, U, M, K) {
     const wege = Object.keys(n.wege || {}).map((von) => `<span class="chip">${esc(von)} → ${esc((n.wege[von] || []).join(', ') || 'nirgends')}</span>`).join('');
     return `${kopf}<div class="feld"><span class="fl">Werte</span><div class="chips">${(n.werte || []).map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div></div>
       ${wege ? `<div class="feld"><span class="fl">Erlaubte Wege</span><div class="chips">${wege}</div></div>` : ''}
-      ${(n.tore || []).length ? `<div class="feld"><span class="fl">Tore (Weg nur offen, wenn die Quelle zutrifft)</span><div class="chips">${n.tore.map((t) => `<span class="chip">${esc(t.von)} → ${esc(t.nach)}: ${esc(t.name || t.quelle)}</span>`).join('')}</div></div>` : ''}
+      ${(n.tore || []).length ? `<div class="feld"><span class="fl">Tore (Weg nur offen, wenn die Quelle zutrifft)</span><div class="chips">${n.tore.map((t) => `<span class="chip">${esc(t.von)} → ${esc(t.nach)}: ${esc(qn(t.quelle))}</span>`).join('')}</div></div>` : ''}
       ${(n.ursachen || []).length ? `<div class="feld"><span class="fl">Verborgene Ursachen</span><div class="chips">${n.ursachen.map((u) => `<span class="chip">${esc(u.name || u.id)}</span>`).join('')}</div></div>` : ''}
       <h4>Beobachtungen</h4><p class="klein">„Trifft“: wie oft die Quelle anschlägt, wenn der Wert stimmt. „Sonst“: wie oft sie anschlägt, wenn ein anderer Wert stimmt.</p>
-      ${E.f.beobachtungen.map((b, i) => `<div class="beob"><b>${esc(b.name || b.id)}</b><small>spricht für ${esc(b.wert)}${b.ursache ? ', nur wenn „' + esc(b.ursache) + '“ zutrifft' : ''}</small>
+      ${E.f.beobachtungen.map((b, i) => `<div class="beob"><b>${esc(b.quelle ? qn(b.quelle) : b.name || b.id)}</b><small>spricht für ${esc(b.wert)}${b.ursache ? ', nur wenn „' + esc(b.ursache) + '“ zutrifft' : ''}</small>
         ${regler(`b:${i}:trifft`, 'Trifft', b.trifft, 0.01, 0.99, 0.01, Math.round(b.trifft * 100) + ' %')}${regler(`b:${i}:sonst`, 'Sonst', b.sonst, 0.01, 0.99, 0.01, Math.round(b.sonst * 100) + ' %')}</div>`).join('') || leer('Keine Beobachtungen.')}
       ${vgl}${SCHLUSS(U)}${listen}${json(n)}`;
   }
@@ -622,29 +638,30 @@ const ANSICHT = { antworten: vAntworten, netz: vNetz, messen: vMessen, messpunkt
 const neuerZustand = () => ({ reiter: 'antworten', offen: new Set(), rueck: null, wahl: null, entwurf: null, laeuft: null, ki: { text: '', vorschlaege: [], suche: '', sucheOffen: false, woerterText: null, mitNetz: true, mitDaten: false, dialog: [], anfrage: null, antwortText: '', keinDienst: false, dienst: '', neu: { kennung: '', name: '', art: 'anthropic', url: '', modell: '', token: '' } }, es: null });
 
 const STIL = `
-:host{--hb-akzent:var(--primary-color,#0277bd);--hb-karte:var(--card-background-color,#fff);--hb-bg:var(--primary-background-color,#f1f3f6);--hb-flaeche:var(--secondary-background-color,#edf0f4);--hb-text:var(--primary-text-color,#1a1f25);--hb-text2:var(--secondary-text-color,#5a6671);--hb-linie:var(--divider-color,#dce1e7);--hb-gut:var(--success-color,#2e7d32);--hb-warn:var(--warning-color,#a86400);--hb-schlecht:var(--error-color,#c62828);--hb-gegen:#c8772a;--hb-auf:var(--text-primary-color,#fff);--hb-mono:ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,monospace;
+:host{--hb-akzent:var(--hw18-info,var(--primary-color,#0277bd));--hb-fokus:var(--accent-color,var(--hb-akzent));--hb-karte:var(--hw18-l1,var(--card-background-color,#fff));--hb-element:var(--hw18-l3,var(--card-background-color,#fff));--hb-bg:var(--hw18-l0,var(--primary-background-color,#f1f3f6));--hb-flaeche:var(--hw18-l2,var(--secondary-background-color,#edf0f4));--hb-text:var(--hw18-text,var(--primary-text-color,#1a1f25));--hb-text2:var(--hw18-text-2,var(--secondary-text-color,#5a6671));--hb-linie:var(--hw18-edge,var(--divider-color,#dce1e7));--hb-gut:var(--hw18-ok,var(--success-color,#2e7d32));--hb-warn:var(--hw18-warn,var(--warning-color,#a86400));--hb-schlecht:var(--hw18-bad,var(--error-color,#c62828));--hb-gegen:var(--accent-color,#c8772a);--hb-auf:var(--hw18-on-solid,var(--text-primary-color,#fff));
+ --hb-erhaben:var(--hw18-raised,0 1px 3px rgba(0,0,0,.16),0 0 0 1px var(--hb-linie));--hb-erhaben-s:var(--hw18-raised-s,0 1px 2px rgba(0,0,0,.14),0 0 0 1px var(--hb-linie));--hb-erhaben-hi:var(--hw18-raised-hi,0 4px 14px rgba(0,0,0,.22));--hb-gedrueckt:var(--hw18-pressed,inset 0 2px 4px rgba(0,0,0,.2));--hb-mulde:var(--hw18-well,inset 0 1px 3px rgba(0,0,0,.14));--hb-mono:ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,monospace;
  display:block;min-height:100vh;background:var(--hb-bg);color:var(--hb-text);font-family:var(--paper-font-body1_-_font-family,Roboto,"Segoe UI",system-ui,sans-serif);font-size:14px;line-height:1.45;font-variant-numeric:tabular-nums}
 *{box-sizing:border-box}
-.seite{max-width:1280px;margin:0 auto;padding:12px 16px 40px;display:flex;flex-direction:column;gap:12px}
-h1,h2,h3,h4,p{margin:0}h2{font-size:15px;font-weight:500}h3{font-size:14px;font-weight:500}
-h4{font-size:11px;font-weight:500;color:var(--hb-text2);text-transform:uppercase;letter-spacing:.06em}
+.seite{max-width:1280px;margin:0 auto;padding:16px 16px 40px;display:flex;flex-direction:column;gap:16px}.seite.breit{max-width:none}
+h1,h2,h3,h4,p{margin:0}h2{font-size:20px;font-weight:500}h3{font-size:16px;font-weight:500}
+h4{font-size:12px;font-weight:500;color:var(--hb-text2);text-transform:uppercase;letter-spacing:.06em}
 code{font-family:var(--hb-mono);font-size:11.5px;color:var(--hb-text2);overflow-wrap:anywhere}
 small,.klein{font-size:12px;color:var(--hb-text2)}.rand{padding:8px 16px 12px}
-:focus-visible{outline:2px solid var(--hb-akzent);outline-offset:2px}
+:focus-visible{outline:3px solid var(--hb-fokus);outline-offset:2px}
 .kopf{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}.kopf h1{font-size:19px;font-weight:500}
 .kopf .stand{color:var(--hb-text2);font-size:12.5px}.kopf .rechts{margin-left:auto}
 .menue{display:none;background:none;border:0;color:var(--hb-text);font-size:22px;line-height:1;padding:4px 8px;cursor:pointer}
 :host(.schmal) .menue{display:block}
-.reiter{display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid var(--hb-linie);scrollbar-width:none}
-.reiter button{flex:none;background:none;border:0;border-bottom:2px solid transparent;color:var(--hb-text2);font:inherit;font-weight:500;padding:9px 13px;cursor:pointer;white-space:nowrap}
-.reiter button[aria-selected="true"]{color:var(--hb-akzent);border-bottom-color:var(--hb-akzent)}
-.karte{background:var(--hb-karte);border:1px solid var(--hb-linie);border-radius:10px;min-width:0}
-.karte>header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:12px 16px 0}.karte>header small{margin-left:auto}
+.reiter{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:4px}
+.reiter button{flex:none;background:var(--hb-element);border:0;border-radius:99px;box-shadow:var(--hb-erhaben-s);color:var(--hb-text2);font:inherit;font-weight:500;padding:8px 16px;cursor:pointer;white-space:nowrap}
+.reiter button[aria-selected="true"]{color:var(--hb-text);box-shadow:var(--hb-gedrueckt);background:color-mix(in srgb,var(--hb-akzent) 14%,var(--hb-element))}
+.karte{background:var(--hb-karte);border:0;border-radius:16px;box-shadow:var(--hb-erhaben);min-width:0}
+.karte>header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:16px 16px 0}.karte>header small{margin-left:auto}
 .karte-in{padding:12px 16px 14px;display:flex;flex-direction:column;gap:10px}
 .stapel{display:flex;flex-direction:column;gap:12px}
 .zwei{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px;align-items:start}
-.k{font:inherit;font-weight:500;font-size:13px;color:var(--hb-akzent);background:var(--hb-karte);border:1px solid var(--hb-linie);border-radius:8px;padding:6px 12px;cursor:pointer;white-space:nowrap}
-.k:hover{border-color:var(--hb-akzent)}.k.haupt{background:var(--hb-akzent);border-color:var(--hb-akzent);color:var(--hb-auf)}
+.k{font:inherit;font-weight:500;font-size:14px;color:var(--hb-akzent);background:var(--hb-element);border:0;border-radius:12px;box-shadow:var(--hb-erhaben-s);padding:8px 14px;cursor:pointer;white-space:nowrap}
+.k:hover{box-shadow:var(--hb-erhaben)}.k:active{box-shadow:var(--hb-gedrueckt)}.k.haupt{background:var(--hb-akzent);color:var(--hb-auf)}
 .k:disabled{opacity:.45;cursor:default}.k.leise{color:var(--hb-text2)}
 .knoepfe{display:flex;flex-wrap:wrap;gap:8px}.rollen{overflow-x:auto;min-width:0}
 table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--hb-linie);vertical-align:middle}
@@ -664,8 +681,8 @@ tr:last-child td{border-bottom:0}td.r,th.r{text-align:right}
 .mess{flex:1;max-width:120px;height:6px;background:var(--hb-flaeche);border-radius:3px;overflow:hidden}.mess i{display:block;height:100%;background:var(--hb-akzent)}
 .antw-seit{color:var(--hb-text2);font-size:12.5px}
 @media (max-width:760px){.antw-kopf{grid-template-columns:minmax(0,1fr) auto}.antw-frage,.antw-kopf .knoepfe{grid-column:1/-1}}
-.rueck{margin-top:10px;padding:10px 12px;background:var(--hb-flaeche);border-radius:8px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.warum{margin-top:10px;padding:10px 12px;border:1px solid var(--hb-linie);border-radius:8px;display:flex;flex-direction:column;gap:6px}
+.rueck{margin-top:10px;padding:10px 12px;background:var(--hb-flaeche);border-radius:12px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.warum{margin-top:10px;padding:10px 12px;background:var(--hb-flaeche);box-shadow:var(--hb-mulde);border-radius:12px;display:flex;flex-direction:column;gap:6px}
 .bz{display:grid;grid-template-columns:minmax(0,1fr) 110px 48px;gap:2px 10px;align-items:center}.bz-t{display:flex;flex-direction:column;min-width:0}
 .bz-p{text-align:right;font-weight:500}.bz.aus{opacity:.55}
 .balken{position:relative;height:8px;background:var(--hb-flaeche);border-radius:2px}
@@ -674,49 +691,50 @@ tr:last-child td{border-bottom:0}td.r,th.r{text-align:right}
 @media (max-width:480px){.bz{grid-template-columns:minmax(0,1fr) 48px}.bz-t{grid-column:1/-1}}
 .summe{font-size:12.5px;border-top:1px dashed var(--hb-linie);padding-top:6px}
 .legende{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--hb-text2)}.legende span{display:inline-flex;align-items:center;gap:5px}.legende i{width:14px;height:8px;border-radius:2px;display:inline-block}
-.netz-layout{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:12px;align-items:start}
-@media (max-width:980px){.netz-layout{grid-template-columns:minmax(0,1fr)}}
+.netz-layout{display:block}
+.hilfe>summary{cursor:pointer;color:var(--hb-akzent);font-size:13px}.hilfe>p{margin-top:6px;max-width:90ch}
 .netz{position:relative}.netz-svg{position:absolute;inset:0;overflow:visible}
 .spalte-kopf{position:absolute;top:0;font-size:11px;font-weight:500;color:var(--hb-text2);text-transform:uppercase;letter-spacing:.06em;white-space:nowrap}
 .kn{position:absolute;text-align:left;background:var(--hb-karte);color:var(--hb-text);border:1px solid var(--hb-linie);border-radius:8px;padding:4px 8px;display:flex;flex-direction:column;justify-content:center;gap:2px;font:inherit;cursor:pointer;overflow:hidden}
 .kn:hover{border-color:var(--hb-akzent)}.kn-quelle{background:var(--hb-flaeche)}.kn-frage,.kn-ortsfrage,.kn-zustand{border-width:2px}.kn-zustand{border-radius:22px;padding-inline:14px}
 .kn-antwort{background:color-mix(in srgb,var(--hb-akzent) 14%,var(--hb-karte));border-color:transparent}
-.kn-n{font-size:12px;line-height:1.25;font-weight:500;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.kn-s{font-size:11px;color:var(--hb-text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:5px}
+.kn-n{font-size:15px;line-height:19px;font-weight:500;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.kn-s{font-size:13px;line-height:17px;color:var(--hb-text2);display:flex;align-items:baseline;gap:6px}.kn-s .punkt{transform:translateY(-1px)}
 .punkt{flex:none;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--hb-text2)}.punkt.z-ja{background:var(--hb-akzent);border-color:var(--hb-akzent)}.punkt.z-unb{background:var(--hb-warn);border-color:var(--hb-warn);border-radius:1px}
 .kn.sel{border-color:var(--hb-akzent);box-shadow:0 0 0 3px color-mix(in srgb,var(--hb-akzent) 25%,transparent)}
 .netz.hat-wahl .kn:not(.an){opacity:.4}
 .ka{fill:none;stroke:var(--hb-text2);stroke-width:1.1;opacity:.75}.ka-eingang{stroke-dasharray:3 3}.ka-tor{stroke-dasharray:7 3}.ka.aus{stroke-dasharray:1 4}
 .ka.an{stroke:var(--hb-akzent);stroke-width:2;opacity:1}.netz.hat-wahl .ka:not(.an){opacity:.15}
-.pille{cursor:pointer}.pille rect{fill:var(--hb-karte);stroke:var(--hb-text2)}.pille text{font-size:10.5px;fill:var(--hb-text);font-family:inherit}
+.pille{cursor:pointer}.pille rect{fill:var(--hb-element);stroke:var(--hb-text2)}.pille text{font-size:11px;fill:var(--hb-text);font-family:inherit}
 .pille.gr rect{stroke:var(--hb-akzent);stroke-dasharray:3 2}.pille.aus{opacity:.5}.pille:hover rect{stroke:var(--hb-akzent)}
 .pille.sel rect{fill:var(--hb-akzent);stroke:var(--hb-akzent)}.pille.sel text{fill:var(--hb-auf)}.netz.hat-wahl .pille:not(.an){opacity:.3}
-.gk{position:absolute;display:flex;flex-direction:column;background:var(--hb-karte);border:2px solid var(--hb-linie);border-radius:10px;overflow:hidden}
-.gk:hover{border-color:var(--hb-akzent)}.gk-merkmal{border-width:1px;border-style:dashed;background:var(--hb-flaeche)}.gk-zustand{border-radius:22px}.gk-ortsfrage{border-radius:10px 22px 22px 10px}
-.gk.sel{border-color:var(--hb-akzent);box-shadow:0 0 0 3px color-mix(in srgb,var(--hb-akzent) 25%,transparent)}.netz.hat-wahl .gk:not(.an){opacity:.4}
-.gk-kopf{flex:1;min-height:40px;text-align:left;background:none;border:0;color:var(--hb-text);font:inherit;cursor:pointer;padding:4px 10px;display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:0}
+.gk{position:absolute;display:flex;flex-direction:column;background:var(--hb-element);border:0;border-radius:12px;box-shadow:var(--hb-erhaben-s);overflow:hidden}
+.gk:hover{box-shadow:var(--hb-erhaben)}.gk-merkmal{background:var(--hb-flaeche);box-shadow:var(--hb-mulde)}.gk-zustand{border-radius:24px}.gk-ortsfrage{border-radius:12px 24px 24px 12px}
+.gk.sel{background:color-mix(in srgb,var(--hb-akzent) 14%,var(--hb-element));box-shadow:var(--hb-gedrueckt),0 0 0 3px var(--hb-fokus)}.netz.hat-wahl .gk:not(.an){opacity:.4}
+.gk-kopf{flex:1;min-height:40px;text-align:left;background:none;border:0;color:var(--hb-text);font:inherit;cursor:pointer;padding:6px 10px;display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:0;border-radius:inherit}
 .gk-zustand .gk-kopf,.gk-zustand .gk-punkte{padding-inline:16px}
 .gk-punkte{display:flex;flex-wrap:wrap;gap:3px;padding:0 9px 6px}
-.sp{flex:none;width:14px;height:14px;padding:0;border-radius:50%;border:1.5px solid var(--hb-text2);background:var(--hb-karte);cursor:pointer;display:inline-block}
-.sp:hover,.sp.sel{box-shadow:0 0 0 2.5px color-mix(in srgb,var(--hb-akzent) 45%,transparent)}
+.sp{flex:none;width:14px;height:14px;padding:0;border-radius:50%;border:1.5px solid var(--hb-text2);background:var(--hb-element);cursor:pointer;display:inline-block}
+.sp:hover,.sp.sel{box-shadow:0 0 0 3px var(--hb-fokus)}
 .sp-pos{background:var(--hb-akzent);border-color:var(--hb-akzent)}.sp-neg{background:var(--hb-gegen);border-color:var(--hb-gegen)}
 .sp-ruht{border-style:dashed}.sp-unb{background:var(--hb-warn);border-color:var(--hb-warn);border-radius:2px}.sp-aus{opacity:.35}
 .legende b.sp{width:11px;height:11px;cursor:default}.legende i.lg-nw{width:22px;height:0;border-top:2px dashed var(--hb-text2);border-radius:0}
 .ka.pos{stroke:var(--hb-akzent)}.ka.neg{stroke:var(--hb-gegen)}.ka-nurwenn{stroke-dasharray:6 4}
 .ka.spitze{fill:var(--hb-text2);stroke-width:1!important;stroke-dasharray:none}.ka.spitze.pos{fill:var(--hb-akzent)}.ka.spitze.neg{fill:var(--hb-gegen)}.ka.spitze.an{fill:var(--hb-akzent)}
 .pille-nurwenn rect{stroke-dasharray:4 3}
-.editor{position:sticky;top:12px}@media (max-width:980px){.editor{position:static}}
+.editor{position:fixed;z-index:5;top:16px;right:16px;bottom:16px;width:min(400px,calc(100vw - 32px));overflow:auto;box-shadow:var(--hb-erhaben-hi)}
+:host(.schmal) .editor{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:62vh}
 .regler{display:flex;flex-direction:column;gap:2px}.regler label,.fl{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--hb-text2)}
 .regler output{color:var(--hb-text);font-weight:500;font-size:14px}input[type=range]{width:100%;accent-color:var(--hb-akzent);margin:2px 0}
 .feld{display:flex;flex-direction:column;gap:3px;min-width:0}
-input[type=text],input[type=number],textarea{font:inherit;color:var(--hb-text);background:var(--hb-flaeche);border:1px solid transparent;border-bottom-color:var(--hb-text2);border-radius:6px 6px 0 0;padding:6px 8px;min-width:0;width:100%}
+input[type=text],input[type=number],textarea{font:inherit;color:var(--hb-text);background:var(--hb-flaeche);border:0;box-shadow:var(--hb-mulde);border-radius:12px;padding:8px 10px;min-width:0;width:100%}
 textarea{resize:vertical}.mit-einheit{display:flex;align-items:center;gap:8px}.mit-einheit span{color:var(--hb-text2);font-size:12.5px;white-space:nowrap}
 .chips{display:flex;flex-wrap:wrap;gap:5px}.chip{font-size:12px;background:var(--hb-flaeche);border-radius:99px;padding:2px 10px}
 .schritte{margin:0;padding-left:20px}.beob{display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--hb-linie);padding-top:8px}.beob b{font-weight:500}
-.kliste{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}.kliste li{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;border:1px solid var(--hb-linie);border-radius:6px;padding:5px 8px}.kliste li span:last-child{color:var(--hb-text2);white-space:nowrap}
+.kliste{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}.kliste li{display:flex;justify-content:space-between;gap:10px;font-size:13px;background:var(--hb-flaeche);border-radius:12px;padding:6px 10px}.kliste li span:last-child{color:var(--hb-text2);white-space:nowrap}
 pre{margin:0;font-family:var(--hb-mono);font-size:11.5px;background:var(--hb-flaeche);border-radius:8px;padding:10px;overflow:auto;max-height:320px;white-space:pre-wrap;overflow-wrap:anywhere}
 details.json>summary{cursor:pointer;color:var(--hb-akzent);font-size:12.5px}details.json>pre{margin-top:6px}
-select,input[type=time],input[type=password]{font:inherit;color:var(--hb-text);background:var(--hb-flaeche);border:1px solid transparent;border-bottom-color:var(--hb-text2);border-radius:6px 6px 0 0;padding:6px 8px;min-width:0;width:100%}
+select,input[type=time],input[type=password]{font:inherit;color:var(--hb-text);background:var(--hb-flaeche);border:0;box-shadow:var(--hb-mulde);border-radius:12px;padding:8px 10px;min-width:0;width:100%}
 .haken{display:flex;align-items:center;gap:6px;font-size:13px}.haken input{accent-color:var(--hb-akzent)}
 .posten{border-bottom:1px solid var(--hb-linie);padding:12px 16px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}.posten:last-child{border-bottom:0}
 .verlauf-zeile{display:grid;grid-template-columns:104px minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:9px 16px;border-bottom:1px solid var(--hb-linie)}.verlauf-zeile:last-child{border-bottom:0}.verlauf-zeile b{font-weight:500}
@@ -726,10 +744,10 @@ select,input[type=time],input[type=password]{font:inherit;color:var(--hb-text);b
 .ki-start{display:flex;flex-direction:column;gap:10px}.verfasser{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--hb-linie);padding-top:12px}
 .knoepfe .rechts{margin-left:auto}.innen{display:flex;flex-direction:column;gap:10px;padding-top:10px}.rollen.hoch{max-height:360px;overflow:auto}
 .chip .x{font:inherit;background:none;border:0;color:var(--hb-text2);cursor:pointer;padding:0 0 0 6px;line-height:1}.chip .x:hover{color:var(--hb-schlecht)}
-.sucher{display:flex;flex-direction:column;gap:6px;background:var(--hb-flaeche);border-radius:8px;padding:10px 12px}.sucher input[type=text]{background:var(--hb-karte)}
+.sucher{display:flex;flex-direction:column;gap:6px;background:var(--hb-flaeche);border-radius:12px;padding:10px 12px}.sucher input[type=text]{background:var(--hb-karte)}
 .treffer{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;max-height:300px;overflow:auto}
-.tr{width:100%;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:2px 12px;text-align:left;font:inherit;color:var(--hb-text);background:var(--hb-karte);border:1px solid var(--hb-linie);border-radius:6px;padding:6px 10px;cursor:pointer}
-.tr:hover{border-color:var(--hb-akzent)}.tr span:first-child{display:flex;flex-direction:column;min-width:0}.tr b{font-weight:500}
+.tr{width:100%;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:2px 12px;text-align:left;font:inherit;color:var(--hb-text);background:var(--hb-element);border:0;box-shadow:var(--hb-erhaben-s);border-radius:12px;padding:8px 12px;cursor:pointer}
+.tr:hover{box-shadow:var(--hb-erhaben)}.tr span:first-child{display:flex;flex-direction:column;min-width:0}.tr b{font-weight:500}
 .punkte{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px}.punkte.schlecht{color:var(--hb-schlecht)}.punkte.warn{color:var(--hb-warn)}
 #meldung{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;background:var(--hb-text);color:var(--hb-bg);border-radius:8px;padding:9px 16px;font-size:13px;max-width:calc(100vw - 32px);opacity:0;pointer-events:none;transition:opacity .2s;z-index:10}
 #meldung.da{opacity:1}@media (prefers-reduced-motion:reduce){#meldung{transition:none}}
@@ -750,18 +768,23 @@ class HomeBrainPanel extends Basis {
   connectedCallback() {
     if (!this.shadowRoot) {
       const s = this.attachShadow({ mode: 'open' });
-      s.innerHTML = `<style>${STIL}</style><div class="seite"><div class="kopf"><button class="menue" data-a="menue" aria-label="Menü">☰</button><h1>HomeBrain</h1><span class="stand" id="stand"></span><span class="rechts"><button class="k" data-a="neu-laden">Aktualisieren</button></span></div><div class="reiter" role="tablist" id="reiter"></div><main id="inhalt"><p class="leer">Lädt …</p></main></div><div id="meldung" role="status" aria-live="polite"></div>`;
+      s.innerHTML = `<style>${STIL}</style><div class="seite" id="seite"><div class="kopf"><button class="menue" data-a="menue" aria-label="Menü">☰</button><h1>HomeBrain</h1><span class="stand" id="stand"></span><span class="rechts"><button class="k" data-a="neu-laden">Aktualisieren</button></span></div><div class="reiter" role="tablist" id="reiter"></div><main id="inhalt"><p class="leer">Lädt …</p></main></div><div id="meldung" role="status" aria-live="polite"></div>`;
       s.addEventListener('click', (ev) => this._klick(ev));
       s.addEventListener('keydown', (ev) => { const g = ev.target.closest && ev.target.closest('g.pille'); if (g && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); this._aktion(g.dataset); } });
       s.addEventListener('keydown', (ev) => { if (ev.target && ev.target.id === 'ki-text' && ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); this._aktion({ a: 'ki-senden' }); } });
+      s.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && this.U.wahl) { ev.preventDefault(); this._aktion({ a: 'schliessen' }); } });
       s.addEventListener('input', (ev) => this._eingabe(ev));
       s.addEventListener('change', (ev) => { if (ev.target && ev.target.tagName === 'SELECT' && ev.target.dataset.e) this._eingabe(ev); });
     }
     if (this.classList) this.classList.toggle('schmal', !!this._narrow);
     this._takt = setInterval(() => this._auto(), 30000);
+    /* Netz neu legen, wenn sich die Breite deutlich ändert (Fenster, Seitenleiste, Drehen). */
+    if (typeof ResizeObserver !== 'undefined' && !this._ro) this._ro = new ResizeObserver(() => { clearTimeout(this._rt); this._rt = setTimeout(() => { const b = this._breite(); if (this.U.reiter === 'netz' && Math.abs(b - (this.U.breite || 0)) > 40) this.zeichne(); }, 200); });
+    if (this._ro) this._ro.observe(this);
     if (this._hass && !this._geladen) { this._geladen = true; this._start(); }
   }
-  disconnectedCallback() { clearInterval(this._takt); }
+  disconnectedCallback() { clearInterval(this._takt); if (this._ro) this._ro.disconnect(); }
+  _breite() { const i = this.$('#inhalt'); return i ? i.clientWidth : 0; }
   $(s) { return this.shadowRoot.querySelector(s); }
   async ws(msg) { return this._hass.callWS(msg); }
   melde(t) { const m = this.$('#meldung'); if (!m) return; m.textContent = t; m.classList.add('da'); clearTimeout(this._mt); this._mt = setTimeout(() => m.classList.remove('da'), 4000); }
@@ -785,7 +808,9 @@ class HomeBrainPanel extends Basis {
     const U = this.U, D = this.D, alt = this.$('#netz-rahmen'), sl = alt ? alt.scrollLeft : 0;
     const auf = [...this.shadowRoot.querySelectorAll('details[id][open]')].map((x) => x.id);
     this.$('#reiter').innerHTML = REITER.map(([id, t]) => `<button role="tab" aria-selected="${U.reiter === id}" data-a="reiter" data-id="${id}">${t}</button>`).join('');
-    const rw = D.netz && D.netz.regelwerk;
+    const rw = D.netz && D.netz.regelwerk, seite = this.$('#seite');
+    if (seite && seite.classList) seite.classList.toggle('breit', U.reiter === 'netz');
+    U.breite = this._breite();
     this.$('#stand').textContent = rw ? `Regelwerk Version ${rw.version}` : '';
     this.$('#inhalt').innerHTML = D.netz ? ANSICHT[U.reiter](D, U) : '<p class="leer">HomeBrain antwortet nicht. Bitte „Aktualisieren“ versuchen.</p>';
     const neu = this.$('#netz-rahmen'); if (neu) neu.scrollLeft = sl;

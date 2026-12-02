@@ -2,6 +2,17 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.9.1] - 2026-12-02
+### Geändert: Netz-Ansicht
+- **Nutzt die ganze Breite.** Der Reiter „Netz“ hat keine feste Höchstbreite mehr. Eine Stufe mit mehr Knoten, als nebeneinander passen, wird auf mehrere Reihen verteilt (unten, was gleich darunter gebraucht wird). Linien, die nur durchlaufen, bekommen schmale Plätze. Ändert sich die Breite (Fenster, Seitenleiste, Drehen), legt sich das Netz neu. Waagrechtes Rollen braucht es nur noch bei sehr schmalen Schirmen.
+- **Einstellungen als Seitenblatt.** Sie erscheinen erst, wenn etwas gewählt ist, rechts über dem Netz (schmal: unten). Das Netz verschiebt sich dabei nicht. Escape schließt.
+- **Text passt in den Kasten.** Kästen breiter, Name bis drei Zeilen, der Zustand bricht um statt abgeschnitten zu werden; die Höhe richtet sich nach dem Text.
+- **Klarnamen statt Kennungen.** Sensoren heißen überall so wie in Home Assistant (Eingänge, Kanten, Schritte von Merkmalen, Tore, Beobachtungen). Die Kennung steht nur noch im Tooltip.
+- **Schilder** sitzen auf dem letzten Bogen vor dem Ziel. Bei Knoten mit vielen Eingängen erscheinen sie erst, wenn der Knoten gewählt ist; die Liste „Eingänge“ rechts nennt alle Gewichte.
+- „So wird gerechnet“ steht aufklappbar über dem Netz.
+### Geändert: Aussehen
+- Ebenen-Stil wie die übrigen Oberflächen im Haus: Bereiche und Kästen ohne Rahmen, mit Schatten (erhaben), gewählt = eingedrückt und getönt, Fokus als Ring in der Akzentfarbe, Radien 16 / 12, Eingabefelder eingedrückt, Reiter als Pillen, größere Schrift. Nutzt die Variablen eines Ebenen-Themes (`--hw18-*`), sonst die normalen Farben von Home Assistant.
+
 ## [0.9.0] - 2026-12-02
 ### Neu: ein echtes Netz
 - **Kanten mit Voraussetzung (`nur_wenn`).** Eine Kante zählt nur, soweit eine andere Quelle zutrifft, meist ein anderer Knoten: „Erst wenn *daheim* gilt, ist der Bettsensor interessant. Gilt es nicht, ist ein anderer Messpunkt interessant.“ Die Kante trägt anteilig bei, je sicherer die Voraussetzung ist (bei einer Frage zählt ihre angezeigte Wahrscheinlichkeit). Trifft die Voraussetzung nicht zu, **ruht** die Kante: keine Punkte, auch kein `punkte_nein`, und sie zählt nicht als verfügbare Quelle. „Weiß nicht“ bei der Voraussetzung heißt ebenfalls ruhen, nie Nein. Höchstens 3 Voraussetzungen je Kante. Der Nachrechner rechnet gleich.
