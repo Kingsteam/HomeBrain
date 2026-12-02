@@ -25,11 +25,13 @@ class Spur:
 
     def merke(self, wert: bool | None, jetzt: datetime) -> None:
         if wert:
-            if self.zuletzt is not True:
+            # Als Ereignis zählt nur nein → ja. Nach „weiß nicht“ (Neustart, Funkloch)
+            # ist unklar, ob es wirklich neu wahr wurde.
+            if self.zuletzt is False:
                 self.anstiege.append(jetzt)
             self.wahr_bis = jetzt
-        elif wert is False and self.zuletzt is True:
-            self.wahr_bis = jetzt
+        elif self.zuletzt is True:
+            self.wahr_bis = jetzt  # endet jetzt, auch wenn die Quelle nur verschwindet
         self.zuletzt = wert
 
     def rest(self, jetzt: datetime, fenster_s: float) -> float | None:

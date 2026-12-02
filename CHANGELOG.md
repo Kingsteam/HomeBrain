@@ -7,11 +7,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 - **Merkmale** (`merkmale[]`): benannte Zwischensignale. Arten `bedingung` (mit `nachwirkung_s`: „Tür war in den letzten 2 Minuten offen“), `mindestens` (`anzahl` von `teile[]` innerhalb von `innerhalb_s`: Kombination), `zaehler` (Bedingung `anzahl` Mal wahr innerhalb von `innerhalb_s`).
 - **Verweise statt Entitäten:** Jede Quelle darf `merkmal.<id>` oder `schluss.<frage|ortsfrage>` sein. So baut ein Schluss auf dem nächsten auf. Bei Ortsfragen nennt die Bedingung den Raum (`zustand_ist raum_b` oder `weg`).
 - **Gewichtete Kanten:** `punkte` gilt, wenn die Quelle zutrifft, neu `punkte_nein`, wenn nicht. Bei einem Schluss zählt das Gewicht anteilig nach dessen Deutlichkeit (100 % → volles Gewicht, 50 % → nichts, 0 % → `punkte_nein`).
+- **Weitergegeben wird Beweis, nicht Grundannahme:** Eine Frage gibt über `schluss.<id>` nur weiter, was ihre Hinweise beitragen (ohne `startwert`); sonst zählte die Grundannahme im nächsten Knoten doppelt. Schwellen mit `zahl_ueber`/`zahl_unter` vergleichen die angezeigte Wahrscheinlichkeit. Die stabile Antwort mit Hysterese liefert die Entität `binary_sensor.homebrain_<id>` als Quelle.
+- **Warnungen beim Prüfen** (`homebrain/regelwerk/pruefen` → `warnungen`): zwei Kanten in denselben Knoten, die (auch über Umwege) auf derselben Entität beruhen, zählen doppelt; Abhilfe ist eine gemeinsame `gruppe`.
+- Kreise werden auch über die eigenen Entitäten (`binary_sensor.homebrain_…`, `sensor.homebrain_…`) erkannt.
 - **Gruppen** (`gruppe` an Hinweisen und Ort-Hinweisen): Hinweise, die dasselbe messen, zählen zusammen nur so viel wie der stärkste.
 - Das Regelwerk wird als Netz geprüft: unbekannte Verweise und Kreise werden abgelehnt. Gerechnet wird in fester Reihenfolge (jeder Knoten nach seinen Quellen), bei jeder Änderung einer Quelle das ganze Netz.
 - `homebrain.frage` und `homebrain/warum` beantworten auch Merkmale. Schema `homebrain-regelwerk/3`; Änderungsart `merkmal`.
 ### Hinweis
-- Merkmale mit Gedächtnis (Nachwirkung, Zeitfenster, Zähler) fangen nach einem Neustart leer an.
+- Merkmale mit Gedächtnis (Nachwirkung, Zeitfenster, Zähler) fangen nach einem Neustart leer an. Ein Zähler zählt nur Wechsel von nein auf ja (nicht von „weiß nicht“).
 
 ## [0.4.0] - 2026-12-02
 ### Geändert

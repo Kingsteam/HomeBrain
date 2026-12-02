@@ -73,7 +73,9 @@ def test_merkmal_mindestens_im_zeitfenster():
 
 def test_merkmal_zaehler():
     m = MerkmalStand(Merkmal("unruhe", "Unruhe", art="zaehler", quelle="x.y", anzahl=3, innerhalb_s=600))
-    for t, wert in [(0, True), (10, False), (20, True), (30, False)]:
+    m.rechne([True], s(-5))  # erster Wert nach dem Start: kein Ereignis
+    assert len(m.spuren[0].anstiege) == 0
+    for t, wert in [(0, False), (5, True), (10, False), (20, True), (30, False)]:
         m.rechne([wert], s(t))
     assert m.wert is False
     m.rechne([True], s(40))
@@ -167,7 +169,8 @@ async def test_kette_merkmal_frage_frage(hass, setup, freezer: FrozenDateTimeFac
     await setup(_netz())
     assert hass.states.get("binary_sensor.homebrain_aufbruch").state == "off"
     draussen = hass.states.get("binary_sensor.homebrain_draussen")
-    assert draussen.state == "off" and draussen.attributes["wahrscheinlichkeit"] < 20
+    # „aufbruch“ ist nur wegen seiner Grundannahme unwahrscheinlich: das gibt er nicht weiter
+    assert draussen.state == "off" and draussen.attributes["wahrscheinlichkeit"] == 50
 
     hass.states.async_set("binary_sensor.tuer", "on")
     await hass.async_block_till_done()
@@ -182,7 +185,9 @@ async def test_kette_merkmal_frage_frage(hass, setup, freezer: FrozenDateTimeFac
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get("binary_sensor.homebrain_aufbruch").state == "off"
-    assert hass.states.get("binary_sensor.homebrain_draussen").state == "off"
+    # „draussen“ hat jetzt keinen Beweis mehr (50 %) und bleibt wegen der Hysterese bei Ja
+    draussen = hass.states.get("binary_sensor.homebrain_draussen")
+    assert draussen.attributes["wahrscheinlichkeit"] == 50 and draussen.state == "on"
 
 
 async def test_gruppe_in_der_frage(hass, setup):
@@ -231,3 +236,38 @@ async def test_frage_nutzt_ortsfrage_und_merkmal_im_ort(hass, setup):
     await _setze(hass, a="off", b="off", pb=0)
     await hass.async_block_till_done()
     assert hass.states.get("binary_sensor.homebrain_tier_in_b").state == "off"
+
+
+def test_nachwirkung_auch_wenn_quelle_verschwindet():
+    m = MerkmalStand(Merkmal("tuer", "Tür", quelle="binary_sensor.tuer", nachwirkung_s=60))
+    m.rechne([True], s(0))
+    m.rechne([None], s(30))  # Funkloch: wirkt ab jetzt noch 60 s nach
+    assert m.wert is True
+    m.rechne([None], s(95))
+    assert m.wert is None
+
+
+def test_kreis_ueber_eigene_entitaet():
+    daten = _netz()
+    eigen = "binary_sensor.homebrain_draussen"
+    zurueck = {"id": "h_zurueck", "frage": "aufbruch", "quelle": eigen, "punkte": 1}
+    daten["hinweise"].append(zurueck)
+    assert any("Kreis" in f for f in Regelwerk.from_dict(daten).validate())
+
+
+def test_warnung_doppelzaehlung():
+    daten = _netz()
+    daten["hinweise"] += [
+        {"id": "h_tuer_direkt", "frage": "draussen", "quelle": "binary_sensor.tuer", "punkte": 1},
+        {"id": "h_tuer_a", "frage": "aufbruch", "quelle": "binary_sensor.tuer", "punkte": 1},
+    ]
+    rw = Regelwerk.from_dict(daten)
+    assert rw.validate() == []
+    w = rw.warnungen()
+    # draussen: direkt die Tür und über den Schluss „aufbruch“ noch einmal die Tür
+    assert any("'h_kette'" in x and "'h_tuer_direkt'" in x for x in w)
+    # aufbruch: Merkmal und direkte Kante beruhen auf derselben Tür
+    assert any("'h_tuer'" in x and "'h_tuer_a'" in x for x in w)
+    # gemeinsame Gruppe: keine Warnung mehr
+    daten["hinweise"][0]["gruppe"] = daten["hinweise"][-1]["gruppe"] = "tuer"
+    assert not any("'h_tuer'" in x and "'h_tuer_a'" in x for x in Regelwerk.from_dict(daten).warnungen())

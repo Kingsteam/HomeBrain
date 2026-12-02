@@ -33,7 +33,15 @@ from .const import (
     SIGNAL_FRAGE,
     UNBEKANNT,
 )
-from .engine import Antwortzustand, Beitrag, Ergebnis, kantenbeitrag, rechne, staerkste_je_gruppe
+from .engine import (
+    Antwortzustand,
+    Beitrag,
+    Ergebnis,
+    kantenbeitrag,
+    rechne,
+    staerkste_je_gruppe,
+    wahrscheinlichkeit,
+)
 from .netz import MerkmalStand
 from .ort import Gedaechtnis, OrtBeitrag, OrtErgebnis, OrtZustand, RaumLage, rechne_ort
 from .regelwerk import Bedingt, Bedingung, Frage, Ortsfrage, Regelwerk, verweis
@@ -290,7 +298,14 @@ class HomeBrainKern:
             return richtung(p, bedingung), None
         if (stand := self.stand.get(ziel)) is not None:
             e = stand.ergebnis
-            return richtung(e.wahrscheinlichkeit if e.daten_ok else None, bedingung), None
+            if not e.daten_ok:
+                return None, None
+            if bedingung.art in ("zahl_ueber", "zahl_unter"):
+                # Schwelle in Prozent: die angezeigte Wahrscheinlichkeit
+                return richtung(e.wahrscheinlichkeit, bedingung), None
+            # Weitergegeben wird nur, was die Hinweise beitragen, nicht die Grundannahme
+            # (startwert): die hat der nächste Knoten selbst, sonst zählte sie doppelt.
+            return richtung(wahrscheinlichkeit(e.punkte - stand.frage.startwert), bedingung), None
         if (ort := self.orte.get(ziel)) is not None:
             p = ort.ergebnis.anteil(str(bedingung.wert))
             if p is not None and bedingung.art == "zustand_nicht":

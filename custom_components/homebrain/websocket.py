@@ -75,7 +75,10 @@ def ws_regelwerk_get(hass: HomeAssistant, connection: websocket_api.ActiveConnec
 def ws_regelwerk_pruefen(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
     rw, fehler = _lese(msg["regelwerk"])
     unbekannt = sorted(q for q in (rw.quellen() if rw else set()) if hass.states.get(q) is None)
-    connection.send_result(msg["id"], {"fehler": fehler, "unbekannte_quellen": unbekannt})
+    warnungen = rw.warnungen() if rw and not fehler else []
+    connection.send_result(
+        msg["id"], {"fehler": fehler, "warnungen": warnungen, "unbekannte_quellen": unbekannt}
+    )
 
 
 @websocket_api.websocket_command(

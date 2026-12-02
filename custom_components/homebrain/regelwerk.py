@@ -37,6 +37,7 @@ _ID = re.compile(r"^[a-z0-9][a-z0-9_]{0,48}[a-z0-9]$")
 _ENTITY = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 _STANDARD_BEDINGUNG: dict[str, Any] = {"art": "zustand_ist", "wert": "on"}
 _JA_NEIN = ("on", "off")
+_EIGEN = "homebrain_"  # Präfix der eigenen Entitäten (Fragen, Ortsfragen)
 
 
 def verweis(quelle: str) -> tuple[str, str]:
@@ -393,8 +394,22 @@ class Regelwerk:
         return k
 
     def _ziel(self, quelle: str) -> tuple[str, str] | None:
-        """Knoten, auf den eine Quelle zeigt (None bei Entitäten oder Unbekanntem)."""
+        """Knoten, auf den eine Quelle zeigt (None bei fremden Entitäten oder Unbekanntem).
+
+        Auch die eigenen Entitäten von HomeBrain zählen als Verweis
+        (binary_sensor.homebrain_<frage>, sensor.homebrain_<ortsfrage>): Sonst
+        könnte ein Kreis über den Umweg einer Entität unbemerkt hin und her kippen.
+        """
         art, ziel = verweis(quelle)
+        if art == "entitaet":
+            domaene, _, objekt = quelle.partition(".")
+            if objekt.startswith(_EIGEN):
+                kennung = objekt.removeprefix(_EIGEN)
+                if domaene == "binary_sensor" and self.frage(kennung):
+                    return ("frage", kennung)
+                if domaene == "sensor" and self.ortsfrage(kennung):
+                    return ("ortsfrage", kennung)
+            return None
         if art == VERWEIS_MERKMAL and self.merkmal(ziel):
             return ("merkmal", ziel)
         if art == VERWEIS_SCHLUSS:
@@ -434,6 +449,50 @@ class Regelwerk:
             erledigt.add(bereit)
             rest.remove(bereit)
         return fertig, []
+
+    def wurzeln(self, quelle: str, _besucht: frozenset[str] = frozenset()) -> frozenset[str]:
+        """Auf welchen Entitäten eine Quelle letztlich beruht (durch alle Verweise hindurch)."""
+        ziel = self._ziel(quelle)
+        if ziel is None:
+            return frozenset({quelle}) if verweis(quelle)[0] == "entitaet" else frozenset()
+        if quelle in _besucht:  # Kreis: meldet validate()
+            return frozenset()
+        besucht = _besucht | {quelle}
+        art = ziel[0]
+        quellen = [q for n, _w, q, _b in self.kanten() if n == ziel]
+        if art == "ortsfrage":
+            quellen += [r.belegt for r in self.raeume]
+        return frozenset().union(*(self.wurzeln(q, besucht) for q in quellen))
+
+    def warnungen(self) -> list[str]:
+        """Hinweise auf mögliche Doppelzählung (kein Fehler, das Regelwerk gilt trotzdem).
+
+        Zwei Kanten in denselben Knoten (bei Ortsfragen: in denselben Raum), die
+        auf derselben Entität beruhen, zählen dieselbe Beobachtung zweimal. Abhilfe:
+        beide in eine gemeinsame `gruppe` legen oder eine Kante entfernen.
+        """
+        stapel: dict[tuple[str, ...], list[tuple[str, str | None, frozenset[str]]]] = {}
+        for h in self.hinweise:
+            if h.aktiv:
+                stapel.setdefault(("frage", h.frage), []).append(
+                    (f"Hinweis {h.id!r}", h.gruppe, self.wurzeln(h.quelle))
+                )
+        for oh in self.orthinweise:
+            if oh.aktiv:
+                stapel.setdefault(("ortsfrage", oh.ortsfrage, oh.raum), []).append(
+                    (f"Ort-Hinweis {oh.id!r}", oh.gruppe, self.wurzeln(oh.quelle))
+                )
+        aus: list[str] = []
+        for liste in stapel.values():
+            for i, (wo_a, gruppe_a, w_a) in enumerate(liste):
+                for wo_b, gruppe_b, w_b in liste[i + 1 :]:
+                    gemeinsam = w_a & w_b
+                    if gemeinsam and not (gruppe_a and gruppe_a == gruppe_b):
+                        aus.append(
+                            f"{wo_a} und {wo_b} beruhen beide auf {', '.join(sorted(gemeinsam))}: "
+                            "zählt doppelt (gemeinsame gruppe setzen?)"
+                        )
+        return aus
 
     def frage(self, frage_id: str) -> Frage | None:
         return next((f for f in self.fragen if f.id == frage_id), None)
