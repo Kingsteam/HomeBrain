@@ -50,6 +50,12 @@ Dazu die Sensor-Gesundheit je Quelle (verfügbar, Alter, Widerspruch). Ohne Prü
 - **Die KI sieht nur technische Schlüssel.** Erlaubt ist nur, was als harmlos bekannt ist; alles andere wird umgeschlüsselt. Kein Name, keine Kennung, kein Datum. Die Zuordnung bleibt in Home Assistant.
 - Die Antwort wird zurückgeschlüsselt, geprüft (Format, Kreise, Doppelzählung, erfundene Quellen, fehlender sicherer Moment) und als Entwurf gezeigt. Gespeichert wird erst auf Knopfdruck, danach gilt der normale Verbesserungsprozess.
 
+## KI-Dienste, Auffälliges, Nachfragen (ab 0.8)
+- **Dienstwahl je Anfrage:** `ha` (der in Home Assistant eingerichtete KI-Dienst), `ha:<entität>` oder `eigen:<kennung>`. Eigene Dienste (Anthropic oder OpenAI-kompatibel) liegen mit Token in `.storage/homebrain.ki_dienste`; das Token verlässt Home Assistant nur zum Anbieter. Jeder Dienst bekommt dieselbe umgeschlüsselte Anfrage.
+- **Wache:** Jede Minute wird geprüft, was auffällt: unklar, unsicher (Sicherheit unter Grenze), Widerspruch (starke Punkte dafür und dagegen), Flattern, Quelle aus, trifft selten. Eine Auffälligkeit ist eine Episode mit Beginn; sie wird erst nach einer Wartezeit „fällig“ und endet von selbst. Massive Fälle werden als Mitteilung gezeigt.
+- **Nachfragen:** nur wenn eingeschaltet, einmal je Episode, nicht in der Ruhezeit, höchstens n am Tag. Die Antwort wird als Rückmeldung und Prüfpunkt gespeichert. HomeBrain schaltet auch hier nichts.
+- Auffälligkeiten sind der Anlass, den KI-Dialog noch einmal über ein Netz laufen zu lassen („Mit KI ansehen“).
+
 ## Ortsfragen: Rechnung
 - Harte Weg-Bedingung trifft zu → „weg“. Sonst Punkte je Raum: belegt/frei, Hinweise, Gedächtnis, Nachbar, Ausschluss.
 - Gewogene Weg-Hinweise: „weg“ tritt wie ein Raum an (`weg_grundwert` + Punkte).
@@ -70,7 +76,8 @@ Dazu die Sensor-Gesundheit je Quelle (verfügbar, Alter, Widerspruch). Ohne Prü
 - Entität je Frage: `binary_sensor.homebrain_<frage>`, Attribute `sicherheit`, `wahrscheinlichkeit`, `grund`, `daten_ok`, `seit`, `hinweise` (nicht im Recorder).
 - Entität je Ortsfrage: `sensor.homebrain_<ortsfrage>` (Raum, `weg`, `unbekannt`), Attribute `raum_name`, `sicherheit`, `grund`, `seit`, `zuletzt_gesehen`, `kandidaten`, `rueckmeldungen`, `treffer`.
 - Dienst `homebrain.frage` (Antwort zurück), `homebrain.ort_melden` (Rückmeldung).
-- WebSocket: `homebrain/regelwerk/get`, `…/pruefen`, `…/setzen` (nur Admin, lädt neu), `homebrain/warum`, `homebrain/inventar`, `homebrain/rueckmeldungen`, `homebrain/aendern|hinzufuegen|entfernen|verlauf|zuruecknehmen` (ab 0.3; Schreiben nur Admin), `homebrain/schema` und `homebrain/katalog` (ab 0.4, Katalog optional anonym).
+- WebSocket: `homebrain/regelwerk/get`, `…/pruefen`, `…/setzen` (nur Admin, lädt neu), `homebrain/warum`, `homebrain/inventar`, `homebrain/rueckmeldungen`, `homebrain/aendern|hinzufuegen|entfernen|verlauf|zuruecknehmen` (ab 0.3; Schreiben nur Admin), `homebrain/schema` und `homebrain/katalog` (ab 0.4, Katalog optional anonym), `homebrain/ki/dienste|dienst_speichern|dienst_waehlen`, `homebrain/auffaellig`, `homebrain/einstellungen` (ab 0.8).
+- Ereignisse `homebrain_auffaellig`, `homebrain_nachfrage` (ab 0.8).
 
 ## Geplant
 Freie Formeln (Templates) als Baustein, weitere Bausteine (Vergleich zweier Werte, Änderung im Zeitraum, k von n, Zeit relativ), Zwischenzustände, Kontext mit Lebensdauer, Quellen aus Raumzonen (`raumzonen/1`, `hinweis/1`), Vorschläge (`vorschlag/1`, `rueckmeldung/1`), Labels und Inventar mit Nutzern, Oberfläche.

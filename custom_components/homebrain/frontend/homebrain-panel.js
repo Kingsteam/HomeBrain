@@ -109,6 +109,8 @@ function warum(M, id, a) {
 function vAntworten(D, U) {
   const M = modell(D.netz), A = (D.netz && D.netz.antworten) || {}, ids = Object.keys(A);
   if (!ids.length) return `<section class="karte">${leer('Noch keine Antworten. Unter „Neues Netz (KI)“ lässt sich ein Anfang finden.')}</section>`;
+  const massiv = auffListe(D, true);
+  const banner = massiv ? `<section class="karte"><header><h2>Auffällig</h2><small><button class="k leise" data-a="reiter" data-id="auffaellig">Alles ansehen</button></small></header>${massiv}</section>` : '';
   const zeilen = ids.map((id) => {
     const a = A[id] || {}, t = antwortText(M, id, a), auf = U.offen.has(id);
     let rueck = '';
@@ -124,7 +126,7 @@ function vAntworten(D, U) {
       <div class="knoepfe"><button class="k" data-a="warum" data-id="${esc(id)}" aria-expanded="${auf}">Warum?</button><button class="k leise" data-a="rueck" data-id="${esc(id)}">Stimmt nicht</button></div>
     </div>${rueck}${auf ? `<div class="warum">${warum(M, id, a)}<div class="knoepfe"><button class="k leise" data-a="wahl" data-typ="knoten" data-id="${esc(id)}">Im Netz zeigen</button></div></div>` : ''}</li>`;
   }).join('');
-  return `<div class="stapel"><section class="karte"><header><h2>Antworten</h2><small>${ids.length} Antworten</small></header><ul class="antw-liste">${zeilen}</ul></section>
+  return `<div class="stapel">${banner}<section class="karte"><header><h2>Antworten</h2><small>${ids.length} Antworten</small></header><ul class="antw-liste">${zeilen}</ul></section>
     <div class="legende"><span><i style="background:var(--hb-akzent)"></i>Punkte dafür</span><span><i style="background:var(--hb-gegen)"></i>Punkte dagegen</span><span>0 Punkte sind 50 %, +3 sind 95 %, −3 sind 5 %.</span></div></div>`;
 }
 
@@ -374,8 +376,9 @@ function vKi(D, U) {
       <div class="knoepfe"><button class="k" data-a="ki-anfrage"${U.laeuft ? ' disabled' : ''}>${U.laeuft === 'ki-anfrage' ? 'Lädt …' : 'Zeigen, was an die KI geht'}</button>${K.anfrage ? `<button class="k" data-a="ki-kopieren">Anfrage kopieren</button>` : ''}</div>
       ${K.anfrage ? `<details class="json" open><summary>Anfrage (${esc(K.anfrage.zeichen)} Zeichen, ${esc(K.anfrage.schluessel)} Schlüssel)</summary><pre id="ki-anfrage-text">${esc(K.anfrage.anfrage)}</pre></details>${(K.anfrage.legende || []).length ? `<details class="json"><summary>Welcher Schlüssel ist welcher Sensor? (bleibt im Haus)</summary><p class="klein">Nennst du oben einen Sensor mit seinem genauen Namen, setzt HomeBrain selbst den Schlüssel ein. Du kannst auch gleich den Schlüssel schreiben, zum Beispiel „q007 ist der Stuhl“. Dann erfährt die KI aber, dass es um einen Stuhl geht.</p><table><thead><tr><th>Schlüssel</th><th>Name</th><th>Entität</th></tr></thead><tbody>${K.anfrage.legende.map((l) => `<tr><td><code>${esc(l.schluessel)}</code></td><td>${esc(l.name)}</td><td><code>${esc(l.klartext)}</code></td></tr>`).join('')}</tbody></table></details>` : ''}` : ''}</div></section>
     <section class="karte"><header><h2>3. Senden oder Antwort einfügen</h2></header><div class="karte-in">
+      ${dienstBlock(D, U)}
       <div class="knoepfe"><button class="k haupt" data-a="ki-senden"${U.laeuft ? ' disabled' : ''}>${U.laeuft === 'ki-senden' ? 'Die KI denkt nach …' : 'An die KI senden'}</button></div>
-      ${K.keinDienst ? `<p class="hinweis">In Home Assistant ist kein KI-Dienst (AI Task) eingerichtet. Du kannst die Anfrage oben kopieren, sie einer KI deiner Wahl geben und die Antwort hier einfügen.</p>` : ''}
+      ${K.keinDienst ? `<p class="hinweis">${esc(K.keinDienst)} Du kannst oben einen anderen Dienst wählen oder die Anfrage kopieren, sie einer KI deiner Wahl geben und die Antwort hier einfügen.</p>` : ''}
       <div class="feld"><label class="fl" for="ki-antwort">Oder: Antwort der KI hier einfügen</label><textarea id="ki-antwort" data-ki="antwortText" rows="4">${esc(K.antwortText)}</textarea></div>
       <div class="knoepfe"><button class="k" data-a="ki-antwort"${U.laeuft ? ' disabled' : ''}>Eingefügte Antwort lesen</button></div></div></section>
     ${erg}</div>`;
@@ -391,9 +394,57 @@ function vVerlauf(D, U) {
     ${V.length ? V.map((v) => `<div class="verlauf-zeile"><span class="klein">${zeit(v.zeit)}${v.wer ? '<br>' + esc(v.wer) : ''}</span><span class="vt"><b>${esc(AKT[v.aktion] || v.aktion)}</b>${v.art && v.art !== 'regelwerk' ? ` ${esc(v.art)} <code>${esc(v.id)}</code>` : ''}${v.grund ? `<br><span class="klein">${esc(v.grund)}</span>` : ''}</span><button class="k" data-a="zurueck" data-nr="${esc(v.nr)}"${U.laeuft ? ' disabled' : ''}>Zurücknehmen</button></div>`).join('') : leer('Noch keine Änderungen.')}</section></div>`;
 }
 
-const REITER = [['antworten', 'Antworten'], ['netz', 'Netz'], ['messen', 'Messen'], ['messpunkte', 'Messpunkte'], ['ki', 'Neues Netz (KI)'], ['verlauf', 'Verlauf']];
-const ANSICHT = { antworten: vAntworten, netz: vNetz, messen: vMessen, messpunkte: vMesspunkte, ki: vKi, verlauf: vVerlauf };
-const neuerZustand = () => ({ reiter: 'antworten', offen: new Set(), rueck: null, wahl: null, entwurf: null, laeuft: null, ki: { ziel: '', mitNetz: true, mitDaten: false, dialog: [], anfrage: null, antwortText: '', rueckText: '', ergebnis: null, vergleich: null, fertig: false, keinDienst: false } });
+/* ---------- KI-Dienste ---------- */
+function dienstAktuell(D, K) { return K.dienst || (D.dienste && D.dienste.standard) || 'ha'; }
+function dienstBlock(D, U) {
+  const K = U.ki, X = { ha: [], eigene: [], standard: 'ha', ha_verfuegbar: false, ...(D.dienste || {}) }, akt = dienstAktuell(D, K), N = K.neu;
+  const opts = [['ha', 'Home Assistant (dort eingestellter KI-Dienst)' + (X.ha_verfuegbar ? '' : ', nicht eingerichtet')], ...X.ha.map((h) => ['ha:' + h.entity_id, 'Home Assistant: ' + h.name]), ...X.eigene.map((e) => ['eigen:' + e.id, 'Eigener Dienst: ' + (e.name || e.id)])];
+  const ARTEN = { anthropic: 'Anthropic (Claude)', openai: 'OpenAI-kompatibel (auch lokale Dienste)' };
+  const zeilen = X.eigene.map((e) => `<tr><td>${esc(e.name || e.id)}<br><code>${esc(e.id)}</code></td><td>${esc(ARTEN[e.art] || e.art)}</td><td>${esc(e.modell)}</td><td>${e.token_gesetzt ? marke('gut', 'Token gespeichert') : marke('neutral', 'ohne Token')}</td><td><button class="k" data-a="kd-loeschen" data-id="${esc(e.id)}">Löschen</button></td></tr>`).join('');
+  const tf = (f, text, typ, platz) => `<div class="feld"><label class="fl" for="kd-${f}">${esc(text)}</label><input type="${typ || 'text'}" id="kd-${f}" data-kd="${f}" value="${esc(N[f] || '')}" placeholder="${esc(platz || '')}" autocomplete="off"></div>`;
+  return `<div class="feld"><label class="fl" for="ki-dienst">Welcher KI-Dienst soll antworten?</label><select id="ki-dienst" data-ki="dienst">${opts.map(([v, t]) => `<option value="${esc(v)}"${v === akt ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
+    <details class="json"><summary>Eigene KI-Dienste verwalten (${X.eigene.length})</summary>
+      ${zeilen ? `<table><thead><tr><th>Dienst</th><th>Art</th><th>Modell</th><th>Token</th><th></th></tr></thead><tbody>${zeilen}</tbody></table>` : '<p class="klein">Noch kein eigener Dienst eingetragen.</p>'}
+      <h4>Dienst eintragen oder ändern</h4>
+      <p class="klein">Das Token bleibt in Home Assistant gespeichert und wird hier nie wieder angezeigt. Ein leeres Token-Feld lässt ein gespeichertes Token stehen. Auch ein eigener Dienst bekommt nur die umgeschlüsselte Anfrage.</p>
+      ${tf('kennung', 'Kennung (klein, ohne Leerzeichen)', 'text', 'mein_dienst')}${tf('name', 'Name', 'text', 'Mein KI-Dienst')}
+      <div class="feld"><label class="fl" for="kd-art">Art</label><select id="kd-art" data-kd="art">${Object.keys(ARTEN).map((a) => `<option value="${a}"${N.art === a ? ' selected' : ''}>${esc(ARTEN[a])}</option>`).join('')}</select></div>
+      ${tf('url', 'Adresse (nur bei OpenAI-kompatibel)', 'text', 'https://…/v1')}${tf('modell', 'Modell', 'text', 'claude-opus-5-5')}${tf('token', 'Token (API-Schlüssel)', 'password', '')}
+      <div class="knoepfe"><button class="k" data-a="kd-speichern"${U.laeuft ? ' disabled' : ''}>Dienst speichern</button></div>
+    </details>`;
+}
+
+/* ---------- Ansicht: Auffälliges und Nachfragen ---------- */
+const AUFF = { unklar: 'Antwort unklar', schwach: 'Antwort unsicher', widerspruch: 'Sensoren widersprechen sich', flattern: 'Antwort springt hin und her', quelle_aus: 'Sensor ausgefallen', trifft_selten: 'Antwort ist oft falsch' };
+function auffListe(D, nurMassiv) {
+  const L = ((D.auff && D.auff.liste) || []).map((x, i) => ({ ...x, i })).filter((x) => !nurMassiv || x.massiv);
+  return L.map((x) => `<div class="verlauf-zeile"><span>${marke(x.massiv ? 'schlecht' : 'warn', AUFF[x.art] || x.art)}</span><span class="vt"><b>${esc(x.name)}</b><br><span class="klein">${esc(x.text)} · seit ${x.dauer_min >= 90 ? Math.round(x.dauer_min / 60) + ' Stunden' : x.dauer_min + ' Minuten'}${x.nachgefragt ? ' · nachgefragt' : ''}</span></span><button class="k" data-a="auff-ki" data-i="${x.i}">Mit KI ansehen</button></div>`).join('');
+}
+function vAuff(D, U) {
+  const A = { liste: [], einstellungen: {}, notify_dienste: [], ...(D.auff || {}) }, E = U.es || A.einstellungen || {};
+  const haken = (f, t) => `<label class="haken"><input type="checkbox" data-es="${f}"${E[f] ? ' checked' : ''}>${esc(t)}</label>`;
+  const zahl = (f, t, einheit) => `<div class="feld"><label class="fl" for="es-${f}">${esc(t)}</label><span class="mit-einheit"><input type="number" id="es-${f}" data-es="${f}" value="${esc(E[f])}" min="0"><span>${esc(einheit)}</span></span></div>`;
+  const uhr = (f, t) => `<div class="feld"><label class="fl" for="es-${f}">${esc(t)}</label><input type="time" id="es-${f}" data-es="${f}" value="${esc(E[f] || '')}"></div>`;
+  const dienste = ['', ...(A.notify_dienste || [])];
+  if (E.notify && !dienste.includes(E.notify)) dienste.push(E.notify);
+  return `<div class="stapel">
+    <section class="karte"><header><h2>Was gerade auffällt</h2><small>${A.liste.length === 1 ? '1 Eintrag' : A.liste.length + ' Einträge'}, geprüft wird jede Minute</small></header>${auffListe(D) || leer('Nichts Auffälliges. Alle Antworten sind klar genug, kein Sensor ist ausgefallen.')}
+      <div class="karte-in"><p class="klein">„Mit KI ansehen“ öffnet den KI-Dialog mit dieser Auffälligkeit als Ziel, samt Netz und Datenauszug. Gesendet wird erst, wenn du es dort auslöst.</p></div></section>
+    <section class="karte"><header><h2>Melden und nachfragen</h2><small>HomeBrain schaltet nichts. Es kann nur Bescheid geben und fragen.</small></header><div class="karte-in">
+      ${haken('melden', 'Massive Auffälligkeiten als Mitteilung in Home Assistant anzeigen')}
+      ${haken('nachfragen_unklar', 'Bei unklarer oder unsicherer Antwort einmal nachfragen')}
+      ${haken('nachfragen_widerspruch', 'Bei langem Widerspruch der Sensoren einmal nachfragen')}
+      <div class="feld"><label class="fl" for="es-notify">Wohin geht die Nachfrage? (Benachrichtigung mit Antwort-Knöpfen)</label><select id="es-notify" data-es="notify">${dienste.map((d) => `<option value="${esc(d)}"${(E.notify || '') === d ? ' selected' : ''}>${d ? esc(d) : 'nirgends (keine Nachfrage)'}</option>`).join('')}</select></div>
+      ${zahl('unklar_nach_min', 'Unklar oder unsicher gilt als auffällig nach', 'Minuten')}${zahl('widerspruch_nach_min', 'Widerspruch gilt als auffällig nach', 'Minuten')}
+      ${zahl('schwach_unter', 'Unsicher heißt: Sicherheit unter', '%')}${zahl('hoechstens_pro_tag', 'Höchstens so viele Nachfragen am Tag', 'Stück')}
+      ${uhr('ruhe_von', 'Ruhezeit von (keine Nachfragen)')}${uhr('ruhe_bis', 'Ruhezeit bis')}
+      <p class="klein">Gefragt wird je Auffälligkeit nur einmal. Deine Antwort zählt wie „Stimmt nicht“: Sie wird Rückmeldung und Prüfpunkt. Für eigene Wege (zum Beispiel Sprachausgabe) gibt es das Ereignis <code>homebrain_nachfrage</code>.</p>
+      <div class="knoepfe"><button class="k haupt" data-a="es-speichern"${U.laeuft || !U.es ? ' disabled' : ''}>Einstellungen speichern</button></div></div></section></div>`;
+}
+
+const REITER = [['antworten', 'Antworten'], ['netz', 'Netz'], ['messen', 'Messen'], ['messpunkte', 'Messpunkte'], ['auffaellig', 'Auffälliges'], ['ki', 'Neues Netz (KI)'], ['verlauf', 'Verlauf']];
+const ANSICHT = { antworten: vAntworten, netz: vNetz, messen: vMessen, messpunkte: vMesspunkte, auffaellig: vAuff, ki: vKi, verlauf: vVerlauf };
+const neuerZustand = () => ({ reiter: 'antworten', offen: new Set(), rueck: null, wahl: null, entwurf: null, laeuft: null, ki: { ziel: '', mitNetz: true, mitDaten: false, dialog: [], anfrage: null, antwortText: '', rueckText: '', ergebnis: null, vergleich: null, fertig: false, keinDienst: false, dienst: '', neu: { kennung: '', name: '', art: 'anthropic', url: '', modell: '', token: '' } }, es: null });
 
 const STIL = `
 :host{--hb-akzent:var(--primary-color,#0277bd);--hb-karte:var(--card-background-color,#fff);--hb-bg:var(--primary-background-color,#f1f3f6);--hb-flaeche:var(--secondary-background-color,#edf0f4);--hb-text:var(--primary-text-color,#1a1f25);--hb-text2:var(--secondary-text-color,#5a6671);--hb-linie:var(--divider-color,#dce1e7);--hb-gut:var(--success-color,#2e7d32);--hb-warn:var(--warning-color,#a86400);--hb-schlecht:var(--error-color,#c62828);--hb-gegen:#c8772a;--hb-auf:var(--text-primary-color,#fff);--hb-mono:ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,monospace;
@@ -476,6 +527,7 @@ textarea{resize:vertical}.mit-einheit{display:flex;align-items:center;gap:8px}.m
 .kliste{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}.kliste li{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;border:1px solid var(--hb-linie);border-radius:6px;padding:5px 8px}.kliste li span:last-child{color:var(--hb-text2);white-space:nowrap}
 pre{margin:0;font-family:var(--hb-mono);font-size:11.5px;background:var(--hb-flaeche);border-radius:8px;padding:10px;overflow:auto;max-height:320px;white-space:pre-wrap;overflow-wrap:anywhere}
 details.json>summary{cursor:pointer;color:var(--hb-akzent);font-size:12.5px}details.json>pre{margin-top:6px}
+select,input[type=time],input[type=password]{font:inherit;color:var(--hb-text);background:var(--hb-flaeche);border:1px solid transparent;border-bottom-color:var(--hb-text2);border-radius:6px 6px 0 0;padding:6px 8px;min-width:0;width:100%}
 .haken{display:flex;align-items:center;gap:6px;font-size:13px}.haken input{accent-color:var(--hb-akzent)}
 .posten{border-bottom:1px solid var(--hb-linie);padding:12px 16px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}.posten:last-child{border-bottom:0}
 .verlauf-zeile{display:grid;grid-template-columns:104px minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:9px 16px;border-bottom:1px solid var(--hb-linie)}.verlauf-zeile:last-child{border-bottom:0}.verlauf-zeile b{font-weight:500}
@@ -522,11 +574,12 @@ class HomeBrainPanel extends Basis {
       const [netz, pruef, verlauf] = await Promise.all([this.ws({ type: 'homebrain/netz' }), this.ws({ type: 'homebrain/pruefpunkte' }), this.ws({ type: 'homebrain/verlauf' })]);
       Object.assign(this.D, { netz, pruef, verlauf });
     } catch (err) { this.fehler(err); }
+    try { const [dienste, auff] = await Promise.all([this.ws({ type: 'homebrain/ki/dienste' }), this.ws({ type: 'homebrain/auffaellig' })]); Object.assign(this.D, { dienste, auff }); } catch (err) { /* ältere Version der Integration */ }
   }
   async _auto() {
     const U = this.U, a = this.shadowRoot && this.shadowRoot.activeElement;
     if (!this._hass || U.reiter !== 'antworten' || U.rueck || U.laeuft || (a && /INPUT|TEXTAREA/.test(a.tagName))) return;
-    try { this.D.netz = await this.ws({ type: 'homebrain/netz' }); this.zeichne(); } catch (err) { /* nächster Takt */ }
+    try { this.D.netz = await this.ws({ type: 'homebrain/netz' }); try { this.D.auff = await this.ws({ type: 'homebrain/auffaellig' }); } catch (err) { /* ältere Version */ } this.zeichne(); } catch (err) { /* nächster Takt */ }
   }
   zeichne() {
     if (!this.shadowRoot) return;
@@ -540,7 +593,9 @@ class HomeBrainPanel extends Basis {
   _klick(ev) { const t = ev.target.closest && ev.target.closest('[data-a]'); if (!t || t.disabled) return; this._aktion(t.dataset); }
   _eingabe(ev) {
     const t = ev.target, U = this.U;
-    if (t.dataset && t.dataset.ki) { U.ki[t.dataset.ki] = t.type === 'checkbox' ? t.checked : t.value; if (t.dataset.ki !== 'antwortText' && t.dataset.ki !== 'rueckText') U.ki.anfrage = null; return; }
+    if (t.dataset && t.dataset.kd) { U.ki.neu[t.dataset.kd] = t.value; return; }
+    if (t.dataset && t.dataset.es) { const erst = !U.es; U.es = U.es || { ...((this.D.auff && this.D.auff.einstellungen) || {}) }; U.es[t.dataset.es] = t.type === 'checkbox' ? t.checked : t.type === 'number' ? parseFloat(t.value) : t.value; if (erst) { const k = this.$('[data-a="es-speichern"]'); if (k) k.disabled = false; } return; }
+    if (t.dataset && t.dataset.ki) { U.ki[t.dataset.ki] = t.type === 'checkbox' ? t.checked : t.value; if (!['antwortText', 'rueckText', 'dienst'].includes(t.dataset.ki)) U.ki.anfrage = null; return; }
     const e = t.dataset && t.dataset.e, E = U.entwurf;
     if (!e || !E) return;
     const v = t.type === 'checkbox' ? t.checked : t.type === 'text' ? t.value : parseFloat(t.value);
@@ -564,7 +619,7 @@ class HomeBrainPanel extends Basis {
     const U = this.U;
     if (U.laeuft) return;
     U.laeuft = marke; this.zeichne();
-    try { await tun(); } catch (err) { if (err && err.code === 'kein_ki_dienst') U.ki.keinDienst = true; else this.fehler(err); }
+    try { await tun(); } catch (err) { if (err && err.code === 'ki_fehler') U.ki.keinDienst = err.message || 'Der KI-Dienst hat nicht geantwortet.'; else this.fehler(err); }
     U.laeuft = null; this.zeichne();
   }
   _kiMsg(type) { const K = this.U.ki; return { type, ziel: K.ziel, dialog: K.dialog, mit_netz: K.mitNetz, mit_daten: K.mitDaten }; }
@@ -589,7 +644,11 @@ class HomeBrainPanel extends Basis {
       case 'zurueck': return this._mit('speichern', async () => { await this.ws({ type: 'homebrain/zuruecknehmen', nr: +d.nr }); await this._gespeichert('Zurückgenommen.'); });
       case 'ki-anfrage': if (!kiZiel()) return; return this._mit('ki-anfrage', async () => { K.anfrage = await this.ws(this._kiMsg('homebrain/ki/anfrage')); });
       case 'ki-kopieren': try { await navigator.clipboard.writeText(K.anfrage.anfrage); this.melde('Anfrage kopiert.'); } catch (err) { this.melde('Kopieren ging nicht. Bitte den Text von Hand markieren.'); } return;
-      case 'ki-senden': if (!kiZiel()) return; K.keinDienst = false; return this._mit('ki-senden', async () => { K.ergebnis = await this.ws(this._kiMsg('homebrain/ki/senden')); K.vergleich = null; K.fertig = false; });
+      case 'ki-senden': if (!kiZiel()) return; K.keinDienst = false; return this._mit('ki-senden', async () => { const dienst = dienstAktuell(D, K); K.ergebnis = await this.ws({ ...this._kiMsg('homebrain/ki/senden'), dienst }); K.vergleich = null; K.fertig = false; if (D.dienste && D.dienste.standard !== dienst) D.dienste = await this.ws({ type: 'homebrain/ki/dienst_waehlen', standard: dienst }); });
+      case 'kd-speichern': return this._mit('kd', async () => { const n = K.neu, msg = { type: 'homebrain/ki/dienst_speichern', kennung: n.kennung.trim(), name: n.name.trim(), art: n.art, url: n.url.trim(), modell: n.modell.trim() }; if (n.token) msg.token = n.token; D.dienste = await this.ws(msg); K.dienst = 'eigen:' + msg.kennung; K.neu = neuerZustand().ki.neu; this.melde('Dienst gespeichert und ausgewählt.'); });
+      case 'kd-loeschen': return this._mit('kd', async () => { D.dienste = await this.ws({ type: 'homebrain/ki/dienst_waehlen', loeschen: d.id }); if (K.dienst === 'eigen:' + d.id) K.dienst = ''; this.melde('Dienst und Token gelöscht.'); });
+      case 'es-speichern': return this._mit('es', async () => { const f = { ...U.es }; delete f.knoten; D.auff = await this.ws({ type: 'homebrain/einstellungen', felder: f }); U.es = null; this.melde('Einstellungen gespeichert.'); });
+      case 'auff-ki': { const x = ((D.auff && D.auff.liste) || [])[+d.i]; if (!x) return; const dienst = K.dienst; U.ki = neuerZustand().ki; U.ki.dienst = dienst; U.ki.ziel = `Auffällig ist „${x.name}“: ${AUFF[x.art] || x.art} (${x.text}), seit ${x.dauer_min} Minuten. Bitte sieh dir das Netz und die Daten an und schlage vor, wie es besser wird.`; U.ki.mitDaten = true; U.reiter = 'ki'; break; }
       case 'ki-antwort': if (!K.antwortText.trim()) { this.melde('Bitte zuerst die Antwort der KI einfügen.'); return; } if (!K.anfrage) { this.melde('Bitte zuerst „Zeigen, was an die KI geht“ drücken. Die Antwort gehört zu genau dieser Anfrage.'); return; } return this._mit('ki-antwort', async () => { K.ergebnis = await this.ws({ type: 'homebrain/ki/antwort', text: K.antwortText }); K.vergleich = null; K.fertig = false; });
       case 'ki-weiter': if (!K.rueckText.trim() || !K.ergebnis) return; K.dialog.push({ rolle: 'ki', text: K.ergebnis.rueckfrage }, { rolle: 'nutzer', text: K.rueckText.trim() }); K.rueckText = ''; K.antwortText = ''; K.ergebnis = null; K.anfrage = null; break;
       case 'ki-nachrechnen': return this._mit('ki-nach', async () => { const r = await this.ws({ type: 'homebrain/nachrechnen', tage: 7, regelwerk: K.ergebnis.entwurf }); K.vergleich = r.vergleich || {}; });

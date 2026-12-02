@@ -459,7 +459,7 @@ async def test_ki_anfrage_ueber_websocket_ist_anonym(hass, setup, hass_ws_client
     assert (await client.receive_json())["result"]["hinweise"][0]["punkte"] == 2
 
     await client.send_json_auto_id({"type": "homebrain/ki/senden", "ziel": "Schläft Erika?"})
-    assert (await client.receive_json())["error"]["code"] == "kein_ki_dienst"
+    assert (await client.receive_json())["error"]["code"] == "ki_fehler"
 
 
 async def test_ki_senden_mit_ki_dienst(hass, setup, hass_ws_client, monkeypatch):

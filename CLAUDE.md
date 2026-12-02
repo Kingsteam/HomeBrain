@@ -3,7 +3,7 @@
 Weltmodell des Hauses als Home-Assistant-Integration (`custom_components/homebrain`, Anzeigename **HomeBrain**, großes H und B). Beantwortet Fragen mit Ja/Nein, Sicherheit und Grund. **Schaltet nie etwas.** Besitzer ist kein Entwickler: Deutsch, einfache Sprache.
 
 ## Stand
-0.7.0 (Zweig `oberflaeche`, baut auf `schlussnetz`): Panel (`frontend/homebrain-panel.js`, reines JavaScript ohne Build), KI-Dialog für neue Netze, Umschlüsselung für die KI, Messpunkte bewerten (Kanten, Weglass-Probe, Kandidaten), Test-Instanz (`devtools/testinstanz`), unscharfe Zahlen-Vergleiche (`bedingung.unschaerfe`). 0.6.0 (Zweig `schlussnetz`, baut auf `phase-5-netz`): Muster (`folge`), Tageszeit, Zustandsknoten mit Wegen, Toren und verborgenen Ursachen, sichere Momente (Anker, Prüfpunkte), Gewohnheiten, Fehlerkosten, Bilanz, veraltete Quellen, Nachrechner, Sensor-Gesundheit; Rechenkern ohne HA. 0.5.0 (Zweig `phase-5-netz`, baut auf `phase-4-gewichte`): Schlussnetz Stufe 1 (Merkmale, Verweise `merkmal.`/`schluss.`, gewichtete Kanten mit `punkte_nein`, Gruppen, Rechnung in Netz-Reihenfolge). 0.4.0: alle Gewichte im Regelwerk, „weg“ gewogen, Attribut-Bedingungen, Schema und Sensorkatalog. Davor 0.3.0: Regelwerk, Rechenkern, Binärsensoren, Ortsfragen (`ort.py`), Dienst `homebrain.frage`, WebSocket-Befehle, Diagnose. Nur simuliert getestet.
+0.8.0 (Zweig `nachfragen`, baut auf `oberflaeche`): KI-Dienst je Anfrage wählbar (Home Assistant oder eigener Dienst mit Token, `ki_dienst.py`), Reiter „Auffälliges“ (`wache.py`), Mitteilung bei massiven Fällen und Nachfragen einmal je Fall (`melder.py`). 0.7.0 (Zweig `oberflaeche`, baut auf `schlussnetz`): Panel (`frontend/homebrain-panel.js`, reines JavaScript ohne Build), KI-Dialog für neue Netze, Umschlüsselung für die KI, Messpunkte bewerten (Kanten, Weglass-Probe, Kandidaten), Test-Instanz (`devtools/testinstanz`), unscharfe Zahlen-Vergleiche (`bedingung.unschaerfe`). 0.6.0 (Zweig `schlussnetz`, baut auf `phase-5-netz`): Muster (`folge`), Tageszeit, Zustandsknoten mit Wegen, Toren und verborgenen Ursachen, sichere Momente (Anker, Prüfpunkte), Gewohnheiten, Fehlerkosten, Bilanz, veraltete Quellen, Nachrechner, Sensor-Gesundheit; Rechenkern ohne HA. 0.5.0 (Zweig `phase-5-netz`, baut auf `phase-4-gewichte`): Schlussnetz Stufe 1 (Merkmale, Verweise `merkmal.`/`schluss.`, gewichtete Kanten mit `punkte_nein`, Gruppen, Rechnung in Netz-Reihenfolge). 0.4.0: alle Gewichte im Regelwerk, „weg“ gewogen, Attribut-Bedingungen, Schema und Sensorkatalog. Davor 0.3.0: Regelwerk, Rechenkern, Binärsensoren, Ortsfragen (`ort.py`), Dienst `homebrain.frage`, WebSocket-Befehle, Diagnose. Nur simuliert getestet.
 
 ## Regeln
 - Skill `ha-erweiterung` gilt: nie gegen die echte Installation entwickeln oder testen; keine Geheimnisse, keine persönlichen Daten, keine echten Entitätsnamen im Repo (auch nicht in Tests); kein Pull Request ohne Auftrag; auf Zweigen arbeiten, CI grün, dann Fast-Forward nach `main`.
@@ -30,7 +30,10 @@ Weltmodell des Hauses als Home-Assistant-Integration (`custom_components/homebra
 | `anonym.py` | Umschlüsseln für die KI: technische Schlüssel statt Namen und Kennungen, rein |
 | `bewertung.py` | Messpunkte bewerten: Kanten an Prüfpunkten, Weglass-Probe, Kandidaten, rein |
 | `ki.py` | KI-Dialog: Anfrage bauen, Antwort lesen, Entwurf bilden, rein |
-| `websocket_ki.py` | `homebrain/netz`, `bewertung`, `ki/anfrage`, `ki/senden`, `ki/antwort` |
+| `websocket_ki.py` | `homebrain/netz`, `bewertung`, `ki/anfrage`, `ki/senden`, `ki/antwort`, `ki/dienste`, `ki/dienst_speichern`, `ki/dienst_waehlen`, `auffaellig`, `einstellungen` |
+| `ki_dienst.py` | eigene KI-Dienste: prüfen, speichern, Aufruf bauen, Ergebnis lesen (rohes HTTP, kein Zusatzpaket; Token nie an die Oberfläche) |
+| `wache.py` | Auffälligkeiten als Episoden, Regeln fürs Nachfragen, rein |
+| `melder.py` | Takt jede Minute, Mitteilung, Nachfrage über notify, Antwort-Knöpfe |
 | `panel.py`, `frontend/` | Panel anmelden; die Oberfläche als eine JavaScript-Datei |
 | `aenderungen.py` | Einzel-Änderungen und Rücknahme (rein, ohne HA) |
 | `schema.py` | Regelwerk-Format als JSON Schema |

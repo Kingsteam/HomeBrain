@@ -2,6 +2,19 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.8.0] - 2026-12-02
+### Neu: KI-Dienst wählbar, Auffälliges, Nachfragen
+- **KI-Dienst je Anfrage wählbar:** der in Home Assistant eingerichtete Dienst (AI Task, auch ein bestimmter davon) oder ein **eigener Dienst**. Eigene Dienste trägt man im Panel ein (Reiter „Neues Netz (KI)“): Art „Anthropic (Claude)“ oder „OpenAI-kompatibel“ (auch lokale Dienste), Modell, Adresse, Token. Das Token bleibt im Speicher von Home Assistant (`.storage`) und wird nie an die Oberfläche zurückgegeben. Auch ein eigener Dienst bekommt nur die umgeschlüsselte Anfrage. Kein zusätzliches Python-Paket (`ki_dienst.py`).
+- **Reiter „Auffälliges“:** HomeBrain führt Buch über Schwierigkeiten: Antwort lange unklar oder unsicher, Sensoren widersprechen sich lange, Antwort flattert, Quelle ausgefallen, Antwort trifft an den Prüfpunkten selten (`wache.py`, ohne HA). Massive Fälle erscheinen als Mitteilung in Home Assistant. „Mit KI ansehen“ öffnet den KI-Dialog mit der Auffälligkeit als Ziel.
+- **Nachfragen (abschaltbar, Vorgabe aus):** Bei unklarer oder unsicherer Antwort und bei langem Widerspruch kann HomeBrain **einmal je Fall** über einen Benachrichtigungsdienst mit Antwort-Knöpfen fragen. Die Antwort zählt wie „Stimmt nicht“: Rückmeldung und Prüfpunkt. Grenzen: Ruhezeit, höchstens so viele Fragen am Tag, auf Wunsch nur bestimmte Knoten (`melder.py`).
+- Ereignisse `homebrain_auffaellig` und `homebrain_nachfrage` für eigene Wege (zum Beispiel Sprachausgabe).
+- WebSocket: `homebrain/ki/dienste`, `ki/dienst_speichern`, `ki/dienst_waehlen`, `homebrain/auffaellig`, `homebrain/einstellungen`; `ki/senden` nimmt `dienst`.
+### Geändert
+- Fehler beim Senden an die KI kommen als `ki_fehler` mit verständlichem Text (vorher `kein_ki_dienst`).
+- Im Freitext des Bewohners werden auch Entitäts-Kennungen durch Schlüssel ersetzt.
+### Hinweis
+- Eigene Dienste sind nur gegen einen nachgestellten Dienst getestet, nicht gegen einen echten Anbieter. Nachfragen sind nur mit nachgestelltem Benachrichtigungsdienst getestet.
+
 ## [0.7.0] - 2026-12-02
 ### Neu: Panel, KI-Dialog, Messpunkte bewerten
 - **Panel „HomeBrain“** in der Seitenleiste (nur für Verwalter): Antworten mit „Warum?“ und „Stimmt nicht“, Netz als Graph mit Reglern für die Kantengewichte, Messen (Nachrechner, Prüfpunkte), Messpunkte, Neues Netz (KI), Verlauf. Eine JavaScript-Datei ohne Build.

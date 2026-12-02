@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import json
 from typing import Any
 
 from homeassistant.components import websocket_api
@@ -22,8 +23,10 @@ from .anonym import (
 from .bewertung import ablation, bewerte_kanten, kandidaten
 from .const import DOMAIN
 from .ki import baue_anfrage, baue_entwurf, lies_antwort
+from .ki_dienst import DienstFehler, frage_dienst, oeffentlich, speichere_dienst
 from .nachrechner import kennzahlen, spiele
 from .schema import regelwerk_schema
+from .wache import pruefe_einstellungen
 
 KI_STAND = f"{DOMAIN}_ki"  # letzter Schlüsselsatz, nur im Speicher
 KANDIDATEN_DOMAENEN = ("binary_sensor", "input_boolean", "device_tracker", "lock", "cover", "input_select")
@@ -158,7 +161,7 @@ def _namen(hass: HomeAssistant, s: Schluessel, katalog: list[Any], rw: Any) -> d
 
     namen: dict[str, str] = {}
     for q in katalog:
-        namen[q.name] = s.gib(q.entity_id, "q")
+        namen[q.name] = namen[q.entity_id] = s.gib(q.entity_id, "q")
     for area in ar.async_get(hass).async_list_areas():
         namen[area.name] = s.gib(area.id, "r")
     for r in rw.raeume:
@@ -241,44 +244,185 @@ def ws_ki_antwort(hass: HomeAssistant, connection: websocket_api.ActiveConnectio
         connection.send_error(msg["id"], "ungueltig", str(err))
 
 
-@websocket_api.websocket_command(
-    {vol.Required("type"): f"{DOMAIN}/ki/senden", **_KI, vol.Optional("ki_entitaet"): str}
-)
-@websocket_api.require_admin
-@websocket_api.async_response
-async def ws_ki_senden(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
-    """Anfrage umschlüsseln, an den KI-Dienst von Home Assistant (ai_task) senden, Entwurf zurückgeben."""
-    if not (e := ws._eintrag(hass, connection, msg["id"])):
-        return
+def _ha_dienste(hass: HomeAssistant) -> list[dict[str, str]]:
+    return [{"entity_id": st.entity_id, "name": st.name} for st in hass.states.async_all("ai_task")]
+
+
+async def _frage_ki(hass: HomeAssistant, rt: Any, wahl: str, text: str) -> str:
+    """Den Text an den gewählten Dienst senden: „ha“, „ha:<entität>“ oder „eigen:<kennung>“."""
+    art, _, ziel = wahl.partition(":")
+    if art == "eigen":
+        dienst = next((d for d in rt.ki["dienste"] if d["id"] == ziel), None)
+        if dienst is None:
+            raise DienstFehler("Diesen eigenen KI-Dienst gibt es nicht mehr.")
+        return await frage_dienst(hass, dienst, text)
     if not hass.services.has_service("ai_task", "generate_data"):
-        connection.send_error(
-            msg["id"],
-            "kein_ki_dienst",
-            "In Home Assistant ist kein KI-Dienst (AI Task) eingerichtet. "
-            "Die Anfrage lässt sich auch kopieren und die Antwort von Hand einfügen.",
+        raise DienstFehler(
+            "In Home Assistant ist kein KI-Dienst (AI Task) eingerichtet. Du kannst einen eigenen Dienst "
+            "eintragen oder die Anfrage kopieren und die Antwort von Hand einfügen."
         )
-        return
-    text, _s = await _anfrage(hass, e, msg)
     daten = {"task_name": "HomeBrain Netz", "instructions": text}
-    if msg.get("ki_entitaet"):
-        daten["entity_id"] = msg["ki_entitaet"]
+    if ziel:
+        daten["entity_id"] = ziel
     try:
         antwort = await hass.services.async_call(
             "ai_task", "generate_data", daten, blocking=True, return_response=True
         )
-        roh = (antwort or {}).get("data")
-        if isinstance(roh, dict):
-            import json
+    except Exception as err:
+        raise DienstFehler(f"Der KI-Dienst von Home Assistant hat nicht geantwortet: {err}") from err
+    roh = (antwort or {}).get("data")
+    return json.dumps(roh) if isinstance(roh, dict) else str(roh or "")
 
-            roh = json.dumps(roh)
-        ergebnis = _entwurf(hass, e, str(roh or ""))
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/ki/senden",
+        **_KI,
+        vol.Optional("ki_entitaet"): str,
+        vol.Optional("dienst"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_ki_senden(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Anfrage umschlüsseln, an den gewählten KI-Dienst senden, Entwurf zurückgeben. Speichert nichts."""
+    if not (e := ws._eintrag(hass, connection, msg["id"])):
+        return
+    rt = e.runtime_data
+    wahl = msg.get("dienst") or (f"ha:{msg['ki_entitaet']}" if msg.get("ki_entitaet") else rt.ki["standard"])
+    text, _s = await _anfrage(hass, e, msg)
+    try:
+        ergebnis = _entwurf(hass, e, await _frage_ki(hass, rt, wahl, text))
+    except DienstFehler as err:
+        connection.send_error(msg["id"], "ki_fehler", str(err))
+        return
     except ValueError as err:
         connection.send_error(msg["id"], "ungueltig", str(err))
         return
-    except Exception as err:
-        connection.send_error(msg["id"], "ki_fehler", f"Der KI-Dienst hat nicht geantwortet: {err}")
+    connection.send_result(msg["id"], ergebnis | {"zeichen": len(text), "dienst": wahl})
+
+
+# --- KI-Dienste -----------------------------------------------------------------
+
+
+def _dienste(hass: HomeAssistant, rt: Any) -> dict[str, Any]:
+    return {
+        "ha": _ha_dienste(hass),
+        "ha_verfuegbar": hass.services.has_service("ai_task", "generate_data"),
+        "eigene": [oeffentlich(d) for d in rt.ki["dienste"]],
+        "standard": rt.ki["standard"],
+    }
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/ki/dienste"})
+@websocket_api.require_admin
+@callback
+def ws_ki_dienste(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Welche KI-Dienste es gibt. Tokens werden nie zurückgegeben."""
+    if e := ws._eintrag(hass, connection, msg["id"]):
+        connection.send_result(msg["id"], _dienste(hass, e.runtime_data))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/ki/dienst_speichern",
+        vol.Required("kennung"): str,
+        vol.Optional("name"): str,
+        vol.Required("art"): str,
+        vol.Optional("url"): str,
+        vol.Required("modell"): str,
+        vol.Optional("token"): vol.All(str, vol.Length(max=500)),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_ki_dienst_speichern(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Eigenen KI-Dienst anlegen oder ändern. Ein leeres Token lässt das gespeicherte stehen."""
+    if not (e := ws._eintrag(hass, connection, msg["id"])):
         return
-    connection.send_result(msg["id"], ergebnis | {"zeichen": len(text)})
+    rt = e.runtime_data
+    try:
+        rt.ki["dienste"] = speichere_dienst(rt.ki["dienste"], msg | {"id": msg["kennung"]})
+    except ValueError as err:
+        connection.send_error(msg["id"], "ungueltig", str(err))
+        return
+    await rt.ki_store.async_save(rt.ki)
+    connection.send_result(msg["id"], _dienste(hass, rt))
 
 
-BEFEHLE = (ws_netz, ws_bewertung, ws_ki_anfrage, ws_ki_antwort, ws_ki_senden)
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/ki/dienst_waehlen",
+        vol.Optional("standard"): str,
+        vol.Optional("loeschen"): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_ki_dienst_waehlen(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Den Standard-Dienst merken oder einen eigenen Dienst (samt Token) löschen."""
+    if not (e := ws._eintrag(hass, connection, msg["id"])):
+        return
+    rt = e.runtime_data
+    if weg := msg.get("loeschen"):
+        rt.ki["dienste"] = [d for d in rt.ki["dienste"] if d["id"] != weg]
+        if rt.ki["standard"] == f"eigen:{weg}":
+            rt.ki["standard"] = "ha"
+    if "standard" in msg:
+        rt.ki["standard"] = msg["standard"]
+    await rt.ki_store.async_save(rt.ki)
+    connection.send_result(msg["id"], _dienste(hass, rt))
+
+
+# --- Auffälligkeiten und Nachfragen ---------------------------------------------
+
+
+def _auffaellig(rt: Any) -> dict[str, Any]:
+    m = rt.melder
+    return {"liste": m.liste(), "einstellungen": m.einstellungen, "notify_dienste": m.notify_dienste()}
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/auffaellig"})
+@callback
+def ws_auffaellig(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Was gerade auffällig ist (unklar, widersprüchlich, flatternd, Quelle aus) und die Einstellungen."""
+    if e := ws._eintrag(hass, connection, msg["id"]):
+        connection.send_result(msg["id"], _auffaellig(e.runtime_data))
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/einstellungen", vol.Required("felder"): dict}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_einstellungen(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Melden und Nachfragen einstellen."""
+    if not (e := ws._eintrag(hass, connection, msg["id"])):
+        return
+    try:
+        neu = pruefe_einstellungen(msg["felder"])
+    except (ValueError, TypeError) as err:
+        connection.send_error(msg["id"], "ungueltig", str(err))
+        return
+    await e.runtime_data.melder.async_setze(neu)
+    connection.send_result(msg["id"], _auffaellig(e.runtime_data))
+
+
+BEFEHLE = (
+    ws_netz,
+    ws_bewertung,
+    ws_ki_anfrage,
+    ws_ki_antwort,
+    ws_ki_senden,
+    ws_ki_dienste,
+    ws_ki_dienst_speichern,
+    ws_ki_dienst_waehlen,
+    ws_auffaellig,
+    ws_einstellungen,
+)

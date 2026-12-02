@@ -93,3 +93,12 @@ MAX_PRUEFPUNKTE: Final = 2000
 # Verlauf der Änderungen am Regelwerk (ab 0.3)
 STORE_KEY_VERLAUF: Final = "homebrain.verlauf"
 MAX_VERLAUF: Final = 100
+
+# KI-Dienste, Auffälligkeiten und Nachfragen (ab 0.8)
+STORE_KEY_KI_DIENSTE: Final = "homebrain.ki_dienste"
+STORE_KEY_EINSTELLUNGEN: Final = "homebrain.einstellungen"
+KI_DIENST_ARTEN: Final = ("anthropic", "openai")
+MAX_KI_DIENSTE: Final = 10
+EREIGNIS_NACHFRAGE: Final = "homebrain_nachfrage"
+EREIGNIS_AUFFAELLIG: Final = "homebrain_auffaellig"
+AKTION_VORSILBE: Final = "HOMEBRAIN"

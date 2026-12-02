@@ -19,12 +19,15 @@ from .const import (
     MAX_PRUEFPUNKTE,
     MAX_RUECKMELDUNGEN,
     STORE_KEY,
+    STORE_KEY_EINSTELLUNGEN,
+    STORE_KEY_KI_DIENSTE,
     STORE_KEY_PRUEFPUNKTE,
     STORE_KEY_RUECKMELDUNGEN,
     STORE_KEY_VERLAUF,
     STORE_VERSION,
 )
 from .core import HomeBrainKern
+from .melder import Melder
 from .panel import async_panel_anmelden, panel_abmelden
 from .regelwerk import Regelwerk
 from .services import async_setup_services
@@ -45,6 +48,10 @@ class HomeBrainDaten:
     verlauf: list[dict[str, Any]] = field(default_factory=list)
     pruefpunkte_store: Store | None = None
     pruefpunkte: list[dict[str, Any]] = field(default_factory=list)
+    # eigene KI-Dienste (mit Token, nur in .storage) und der zuletzt gewählte Dienst
+    ki_store: Store | None = None
+    ki: dict[str, Any] = field(default_factory=lambda: {"dienste": [], "standard": "ha"})
+    melder: Melder | None = None
 
     def pruefpunkt_merken(self, eintrag: dict[str, Any]) -> None:
         """Ein sicherer Moment: Vermutung, Wahrheit und Kanten-Werte festhalten (Lerndaten)."""
@@ -86,6 +93,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeBrainConfigEntry) ->
     verlauf = await v_store.async_load() or []
     daten = HomeBrainDaten(kern, store, rm_store, rueckmeldungen, v_store, verlauf, p_store, pruefpunkte)
     kern.bei_pruefpunkt = daten.pruefpunkt_merken
+    daten.ki_store = Store(hass, STORE_VERSION, STORE_KEY_KI_DIENSTE)
+    daten.ki = daten.ki | (await daten.ki_store.async_load() or {})
+    e_store: Store = Store(hass, STORE_VERSION, STORE_KEY_EINSTELLUNGEN)
+    daten.melder = Melder(hass, daten, e_store, await e_store.async_load() or {})
+    daten.melder.async_start()
     entry.runtime_data = daten
     async_setup_services(hass)
     async_setup_websocket(hass)
@@ -98,6 +110,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeBrainConfigEntry) -
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
         entry.runtime_data.kern.async_stop()
+        if entry.runtime_data.melder is not None:
+            entry.runtime_data.melder.async_stop()
     return ok
 
 
