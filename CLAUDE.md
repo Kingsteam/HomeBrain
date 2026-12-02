@@ -3,7 +3,7 @@
 Weltmodell des Hauses als Home-Assistant-Integration (`custom_components/homebrain`, Anzeigename **HomeBrain**, großes H und B). Beantwortet Fragen mit Ja/Nein, Sicherheit und Grund. **Schaltet nie etwas.** Besitzer ist kein Entwickler: Deutsch, einfache Sprache.
 
 ## Stand
-0.5.0 (Zweig `phase-5-netz`, baut auf `phase-4-gewichte`): Schlussnetz Stufe 1 (Merkmale, Verweise `merkmal.`/`schluss.`, gewichtete Kanten mit `punkte_nein`, Gruppen, Rechnung in Netz-Reihenfolge). 0.4.0: alle Gewichte im Regelwerk, „weg“ gewogen, Attribut-Bedingungen, Schema und Sensorkatalog. Davor 0.3.0: Regelwerk, Rechenkern, Binärsensoren, Ortsfragen (`ort.py`), Dienst `homebrain.frage`, WebSocket-Befehle, Diagnose. Nur simuliert getestet.
+0.6.0 (Zweig `schlussnetz`, baut auf `phase-5-netz`): Muster (`folge`), Tageszeit, Zustandsknoten mit Wegen, Toren und verborgenen Ursachen, sichere Momente (Anker, Prüfpunkte), Gewohnheiten, Fehlerkosten, Bilanz, veraltete Quellen, Nachrechner, Sensor-Gesundheit; Rechenkern ohne HA. 0.5.0 (Zweig `phase-5-netz`, baut auf `phase-4-gewichte`): Schlussnetz Stufe 1 (Merkmale, Verweise `merkmal.`/`schluss.`, gewichtete Kanten mit `punkte_nein`, Gruppen, Rechnung in Netz-Reihenfolge). 0.4.0: alle Gewichte im Regelwerk, „weg“ gewogen, Attribut-Bedingungen, Schema und Sensorkatalog. Davor 0.3.0: Regelwerk, Rechenkern, Binärsensoren, Ortsfragen (`ort.py`), Dienst `homebrain.frage`, WebSocket-Befehle, Diagnose. Nur simuliert getestet.
 
 ## Regeln
 - Skill `ha-erweiterung` gilt: nie gegen die echte Installation entwickeln oder testen; keine Geheimnisse, keine persönlichen Daten, keine echten Entitätsnamen im Repo (auch nicht in Tests); kein Pull Request ohne Auftrag; auf Zweigen arbeiten, CI grün, dann Fast-Forward nach `main`.
@@ -17,17 +17,20 @@ Weltmodell des Hauses als Home-Assistant-Integration (`custom_components/homebra
 | `const.py` | Kennungen, Grenzen |
 | `regelwerk.py` | Datenklassen Frage, Hinweis, Bedingung, Regelwerk, `validate()` |
 | `engine.py` | Rechnung ohne HA: Punkte → Wahrscheinlichkeit, Hysterese, Mindestdauer, Sicherheit, Grund |
-| `core.py` | `HomeBrainKern`: Quellen abonnieren, neu rechnen, Zeitgeber für „seit mindestens“/Mindestdauer |
+| `rechner.py` | `Netz`: das ganze Netz rechnen, ohne HA (liest Zustände über eine Funktion); Anker, Gewohnheiten, Bilanz, Gesundheit |
+| `core.py` | `HomeBrainKern(Netz)`: Quellen abonnieren, neu rechnen, Zeitgeber |
+| `zustand.py` | Zustandsknoten als Filter über die Zeit (Wege, Tore, Ursachen), rein |
+| `nachrechner.py` | Regelwerk über aufgezeichnete Meldungen rechnen, Kennzahlen, Vergleich, Gewohnheiten lernen, rein |
 | `binary_sensor.py` | eine Entität je Frage |
-| `netz.py` | Merkmale mit Gedächtnis (Nachwirkung, k von n, Zähler), rein |
+| `netz.py` | Merkmale mit Gedächtnis (Nachwirkung, k von n, Zähler, Folge, Uhrzeit), rein |
 | `ort.py` | Ortsfragen ohne HA: Punkte je Raum, Gedächtnis, Ausschluss, Hysterese |
-| `sensor.py` | Ortsfrage-Sensoren, Diagnose (Rechenzeit, Version) |
+| `sensor.py` | Ortsfrage- und Zustandsknoten-Sensoren, Diagnose (Rechenzeit, Version) |
 | `entity.py` | Geräte je Bereich |
 | `services.py` | Dienst `homebrain.frage` |
 | `aenderungen.py` | Einzel-Änderungen und Rücknahme (rein, ohne HA) |
 | `schema.py` | Regelwerk-Format als JSON Schema |
 | `katalog.py` | Sensorkatalog, Anonymisieren und Wiedereinsetzen (rein) |
-| `websocket.py` | `homebrain/regelwerk/*`, `aendern`, `hinzufuegen`, `entfernen`, `verlauf`, `zuruecknehmen`, `warum`, `inventar`, `schema`, `katalog` |
+| `websocket.py` | `homebrain/regelwerk/*`, `aendern`, `hinzufuegen`, `entfernen`, `verlauf`, `zuruecknehmen`, `warum`, `inventar`, `schema`, `katalog`, `gesundheit`, `pruefpunkte`, `melden`, `nachrechnen` |
 
 ## Befehle
 ```bash
@@ -39,5 +42,7 @@ ruff check . && ruff format --check . && python -m pytest -q
 ## Stolperfallen
 - Das Repo ist seit 28.11.2026 öffentlich (nötig für den Marketplace): nie Hausdaten, echte Entitätsnamen oder Geheimnisse hineinschreiben. `validate.yml` prüft hassfest und HACS (ohne die Katalog-Prüfungen brands, description, topics, license; eine Lizenz wählt Christian).
 - Feste Entitätskennungen `binary_sensor.homebrain_<frage>`, `sensor.homebrain_<ortsfrage>`, `sensor.homebrain_rechenzeit`, `sensor.homebrain_regelwerk_version`; nicht ändern, Automationen hängen daran.
+- Neue Logik gehört in `rechner.py` oder ein reines Modul, nie nach `core.py`: Sonst rechnet der Nachrechner anders als der Betrieb.
+- Eine Frage ohne `punkte_nein` hält ihre Antwort, wenn die Quelle endet (0 Punkte = 50 %, Hysterese). Das ist gewollt, überrascht aber in Tests.
 - Speichern des Regelwerks lädt den Eintrag neu (`async_schedule_reload`).
 - `pytest-homeassistant-custom-component` bestimmt die getestete HA-Version (0.13.316 → HA 2026.2.3).

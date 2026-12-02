@@ -17,16 +17,22 @@ from custom_components.homebrain.katalog import (
 )
 from custom_components.homebrain.ort import Gedaechtnis, OrtBeitrag, RaumLage, rechne_ort
 from custom_components.homebrain.regelwerk import (
+    Anker,
     Bedingt,
     Bedingung,
+    Beobachtung,
     Frage,
     Gewichte,
+    Gewohnheit,
     Hinweis,
     Merkmal,
     OrtHinweis,
     Ortsfrage,
     Raum,
     Regelwerk,
+    Tor,
+    Ursache,
+    Zustand,
 )
 from custom_components.homebrain.schema import regelwerk_schema
 
@@ -157,6 +163,15 @@ def test_schema_kennt_alle_felder():
     assert set(p["ortsfragen"]["items"]["properties"]) == _felder(Ortsfrage)
     assert set(p["orthinweise"]["items"]["properties"]) == _felder(OrtHinweis)
     assert set(p["merkmale"]["items"]["properties"]) == _felder(Merkmal)
+    z = p["zustaende"]["items"]["properties"]
+    assert set(z) == _felder(Zustand)
+    assert set(z["tore"]["items"]["properties"]) == _felder(Tor)
+    assert set(z["beobachtungen"]["items"]["properties"]) == _felder(Beobachtung)
+    assert set(z["ursachen"]["items"]["properties"]) == _felder(Ursache)
+    assert set(p["anker"]["items"]["properties"]) == _felder(Anker)
+    assert set(p["gewohnheiten"]["items"]["properties"]) == _felder(Gewohnheit)
+    bed = p["hinweise"]["items"]["properties"]["bedingung"]["properties"]
+    assert set(bed) == _felder(Bedingung)
     ort = p["ortsfragen"]["items"]["properties"]
     assert set(ort["gewichte"]["properties"]) == _felder(Gewichte) == set(ORT_GEWICHTE_GRENZEN)
     assert set(ort["weg"]["items"]["properties"]) == _felder(Bedingt)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.components import websocket_api
@@ -13,6 +14,7 @@ import voluptuous as vol
 from . import aenderungen as ae
 from .const import DOMAIN, MAX_VERLAUF
 from .katalog import anonymisiere, baue_katalog
+from .nachrechner import Meldung, kennzahlen, lerne_gewohnheiten, spiele, vergleiche
 from .regelwerk import Regelwerk
 from .schema import regelwerk_schema
 
@@ -40,6 +42,10 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
         ws_zuruecknehmen,
         ws_schema,
         ws_katalog,
+        ws_gesundheit,
+        ws_pruefpunkte,
+        ws_melden,
+        ws_nachrechnen,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -362,3 +368,137 @@ def ws_katalog(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
     quellen, zuordnung = anonymisiere(katalog)
     hass.data[ZUORDNUNG] = zuordnung
     connection.send_result(msg["id"], {"quellen": quellen})
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/gesundheit"})
+@callback
+def ws_gesundheit(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Je Quelle: verfügbar, Alter der letzten Meldung, Anteil der Zeit im Widerspruch zur Antwort."""
+    if e := _eintrag(hass, connection, msg["id"]):
+        connection.send_result(msg["id"], e.runtime_data.kern.gesundheit(dt_util.utcnow()))
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/pruefpunkte"})
+@callback
+def ws_pruefpunkte(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Sichere Momente mit Vermutung, Wahrheit und Kanten-Werten, dazu die Trefferquote je Knoten."""
+    if not (e := _eintrag(hass, connection, msg["id"])):
+        return
+    punkte = [*e.runtime_data.rueckmeldungen, *e.runtime_data.pruefpunkte]
+    quote: dict[str, dict[str, int]] = {}
+    for p in punkte:
+        knoten = p.get("knoten") or p.get("ortsfrage", "")
+        q = quote.setdefault(knoten, {"anzahl": 0, "treffer": 0})
+        q["anzahl"] += 1
+        q["treffer"] += int(p.get("vermutung") == p.get("richtig"))
+    connection.send_result(msg["id"], {"pruefpunkte": e.runtime_data.pruefpunkte, "je_knoten": quote})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/melden", vol.Required("knoten"): str, vol.Required("wert"): str}
+)
+@websocket_api.require_admin
+@callback
+def ws_melden(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Rückmeldung zu einem beliebigen Knoten: „richtig ist gerade dieser Wert“."""
+    if not (e := _eintrag(hass, connection, msg["id"])):
+        return
+    eintrag = e.runtime_data.kern.melde(msg["knoten"], msg["wert"])
+    if eintrag is None:
+        connection.send_error(msg["id"], "ungueltig", "Knoten oder Wert unbekannt")
+        return
+    e.runtime_data.rueckmeldung_merken(eintrag)
+    connection.send_result(msg["id"], eintrag)
+
+
+async def async_lade_meldungen(
+    hass: HomeAssistant, start: datetime, ende: datetime, quellen: list[str]
+) -> list[Meldung]:
+    """Aufgezeichnete Zustände der Quellen aus der Datenbank von Home Assistant."""
+    from homeassistant.components.recorder import get_instance, history
+
+    def lade() -> dict[str, list[Any]]:
+        return history.get_significant_states(
+            hass,
+            start,
+            ende,
+            entity_ids=quellen,
+            include_start_time_state=True,
+            significant_changes_only=False,
+        )
+
+    je_quelle = await get_instance(hass).async_add_executor_job(lade)
+    return [
+        Meldung(max(st.last_updated, start), entity_id, st.state, dict(st.attributes))
+        for entity_id, zustaende in je_quelle.items()
+        for st in zustaende
+    ]
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/nachrechnen",
+        vol.Optional("tage", default=7): vol.All(vol.Coerce(float), vol.Range(min=0.01, max=30)),
+        vol.Optional("regelwerk"): dict,
+        vol.Optional("gewohnheiten", default=False): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_nachrechnen(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Das geltende Regelwerk (und wahlweise einen Entwurf) über die Vergangenheit rechnen.
+
+    Ändert nichts. Liefert Kennzahlen je Knoten; mit Entwurf auch den Vergleich.
+    """
+    if not (e := _eintrag(hass, connection, msg["id"])):
+        return
+    aktuell = e.runtime_data.kern.regelwerk
+    entwurf: Regelwerk | None = None
+    if "regelwerk" in msg:
+        entwurf, fehler = _lese(msg["regelwerk"])
+        if entwurf is None or fehler:
+            connection.send_error(msg["id"], "ungueltig", "; ".join(fehler))
+            return
+    ende = dt_util.utcnow()
+    start = ende - timedelta(days=msg["tage"])
+    quellen = sorted(aktuell.quellen() | (entwurf.quellen() if entwurf else set()))
+    if not quellen:
+        connection.send_error(msg["id"], "leer", "Das Regelwerk nutzt keine Quellen")
+        return
+    try:
+        meldungen = await async_lade_meldungen(hass, start, ende, quellen)
+    except Exception as err:
+        connection.send_error(msg["id"], "kein_verlauf", f"Verlauf nicht lesbar: {err}")
+        return
+    wahrheit = []
+    for r in e.runtime_data.rueckmeldungen:
+        try:
+            zeit = datetime.fromisoformat(r["zeit"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        knoten = r.get("knoten") or r.get("ortsfrage")
+        if knoten and r.get("richtig") and start < zeit <= ende:
+            wahrheit.append({"zeit": zeit, "knoten": knoten, "wert": r["richtig"]})
+
+    def rechne() -> dict[str, Any]:
+        lauf = spiele(aktuell, meldungen, start, ende, wahrheit=wahrheit, ortszeit=dt_util.as_local)
+        aus: dict[str, Any] = {
+            "start": start.isoformat(),
+            "ende": ende.isoformat(),
+            "meldungen": len(meldungen),
+            "rechnungen": lauf.rechnungen,
+            "abgebrochen": lauf.abgebrochen,
+            "kennzahlen": kennzahlen(lauf),
+        }
+        ziel = lauf
+        if entwurf is not None:
+            ziel = spiele(entwurf, meldungen, start, ende, wahrheit=wahrheit, ortszeit=dt_util.as_local)
+            aus["vergleich"] = vergleiche(lauf, ziel)
+            aus["abgebrochen"] = lauf.abgebrochen or ziel.abgebrochen
+        if msg["gewohnheiten"]:
+            aus["gewohnheiten"] = [
+                g for k in ziel.verlauf for g in lerne_gewohnheiten(ziel, k, ortszeit=dt_util.as_local)
+            ]
+        return aus
+
+    connection.send_result(msg["id"], await hass.async_add_executor_job(rechne))

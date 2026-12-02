@@ -129,6 +129,7 @@ def rechne_ort(
     halbwertszeit_s: float,
     weg_grund: str | None = None,
     besetzt_von_anderen: dict[str, float] | None = None,
+    anzahl_andere: dict[str, int] | None = None,
     gewichte: Gewichte | None = None,
     weg: list[OrtBeitrag] | None = None,
     weg_bekannt: bool = False,
@@ -146,6 +147,7 @@ def rechne_ort(
     if weg_grund:
         return OrtErgebnis(ORT_WEG, {}, {}, True, weg_grund)
     besetzt = besetzt_von_anderen or {}
+    anzahl = anzahl_andere or {}  # so viele andere sind dort: erst darüber ist noch Platz
     erinnert = gedaechtnis.wert(jetzt, halbwertszeit_s)
     nachbarn_vom_letzten: set[str] = set()
     for r in raeume:
@@ -164,7 +166,7 @@ def rechne_ort(
             teile.append(OrtBeitrag("zuletzt hier", erinnert))
         elif r.raum in nachbarn_vom_letzten and r.belegt:
             teile.append(OrtBeitrag("Nachbarraum", g.nachbar))
-        if r.raum in besetzt and (r.personen is None or r.personen <= 1):
+        if r.raum in besetzt and (r.personen is None or r.personen <= max(1, anzahl.get(r.raum, 1))):
             teile.append(OrtBeitrag("dort ist schon jemand anderes", g.ausschluss))
         punkte[r.raum] = sum(t.punkte for t in teile)
         beitraege[r.raum] = teile

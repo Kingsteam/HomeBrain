@@ -16,8 +16,10 @@ from homeassistant.helpers.storage import Store
 
 from .const import (
     DOMAIN,
+    MAX_PRUEFPUNKTE,
     MAX_RUECKMELDUNGEN,
     STORE_KEY,
+    STORE_KEY_PRUEFPUNKTE,
     STORE_KEY_RUECKMELDUNGEN,
     STORE_KEY_VERLAUF,
     STORE_VERSION,
@@ -40,6 +42,15 @@ class HomeBrainDaten:
     rueckmeldungen: list[dict[str, Any]] = field(default_factory=list)
     verlauf_store: Store | None = None
     verlauf: list[dict[str, Any]] = field(default_factory=list)
+    pruefpunkte_store: Store | None = None
+    pruefpunkte: list[dict[str, Any]] = field(default_factory=list)
+
+    def pruefpunkt_merken(self, eintrag: dict[str, Any]) -> None:
+        """Ein sicherer Moment: Vermutung, Wahrheit und Kanten-Werte festhalten (Lerndaten)."""
+        self.pruefpunkte.append(eintrag)
+        del self.pruefpunkte[:-MAX_PRUEFPUNKTE]
+        if self.pruefpunkte_store is not None:
+            self.pruefpunkte_store.async_delay_save(lambda: self.pruefpunkte, 30)
 
     def rueckmeldung_merken(self, eintrag: dict[str, Any]) -> None:
         self.rueckmeldungen.append(eintrag)
@@ -63,13 +74,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeBrainConfigEntry) ->
     rueckmeldungen = await rm_store.async_load() or []
     kern = HomeBrainKern(hass, regelwerk)
     kern.async_start()
-    for r in rueckmeldungen:
-        if stand := kern.orte.get(r.get("ortsfrage", "")):
+    p_store: Store = Store(hass, STORE_VERSION, STORE_KEY_PRUEFPUNKTE)
+    pruefpunkte = await p_store.async_load() or []
+    for r in [*rueckmeldungen, *pruefpunkte]:
+        knoten = r.get("knoten") or r.get("ortsfrage", "")
+        if stand := kern.orte.get(knoten) or kern.zustaende.get(knoten):
             stand.meldungen += 1
             stand.treffer += int(r.get("vermutung") == r.get("richtig"))
     v_store: Store = Store(hass, STORE_VERSION, STORE_KEY_VERLAUF)
     verlauf = await v_store.async_load() or []
-    entry.runtime_data = HomeBrainDaten(kern, store, rm_store, rueckmeldungen, v_store, verlauf)
+    daten = HomeBrainDaten(kern, store, rm_store, rueckmeldungen, v_store, verlauf, p_store, pruefpunkte)
+    kern.bei_pruefpunkt = daten.pruefpunkt_merken
+    entry.runtime_data = daten
     async_setup_services(hass)
     async_setup_websocket(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

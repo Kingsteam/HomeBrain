@@ -46,6 +46,7 @@ ORT_GEWICHTE: Final[dict[str, float]] = {
     "weg_grundwert": -2.0,  # Punkte für „weg“, bevor ein gewogener Weg-Hinweis zählt
     "min_wahrscheinlichkeit": 0.4,  # darunter: unbekannt
     "wechsel_abstand": 0.15,  # so viel muss ein neuer Raum vorne liegen
+    "ueberzaehlig": 0.0,  # Bilanz: im Raum ist eine Figur mehr als bekannte Bewohner (0 = aus)
 }
 # Erlaubte Bereiche der Gewichte (Prüfung beim Speichern)
 ORT_GEWICHTE_GRENZEN: Final[dict[str, tuple[float, float]]] = {
@@ -60,6 +61,7 @@ ORT_GEWICHTE_GRENZEN: Final[dict[str, tuple[float, float]]] = {
     "weg_grundwert": (-10.0, 10.0),
     "min_wahrscheinlichkeit": (0.0, 0.95),
     "wechsel_abstand": (0.0, 0.5),
+    "ueberzaehlig": (0.0, 10.0),
 }
 ORT_WEG_HART_SICHERHEIT: Final = 0.9  # Sicherheit, wenn eine harte Weg-Bedingung zutrifft
 ORT_TAKT_S: Final = 60  # Nachrechnen, weil das Gedächtnis mit der Zeit nachlässt
@@ -70,13 +72,23 @@ ATTR_NACH: Final = "nach_id"
 
 # Schlussnetz (ab 0.5): Merkmale und Verweise auf andere Knoten
 MAX_MERKMALE: Final = 200
-MERKMAL_ARTEN: Final = ("bedingung", "mindestens", "zaehler")
+MERKMAL_ARTEN: Final = ("bedingung", "mindestens", "zaehler", "folge", "uhrzeit")
 NACHWIRKUNG_MAX_S: Final = 86400  # so lange darf ein Merkmal nachwirken
 MAX_ZAEHLER: Final = 200  # höchstens so viele Ereignisse merkt sich ein Zähler
 # Statt einer Entität darf eine Quelle auf einen anderen Knoten zeigen:
 # „merkmal.<id>“ (Ja/Nein) oder „schluss.<frage oder ortsfrage>“ (Wahrscheinlichkeit).
 VERWEIS_MERKMAL: Final = "merkmal"
 VERWEIS_SCHLUSS: Final = "schluss"
+
+# Zustandsknoten, sichere Momente, Gewohnheiten (ab 0.6)
+MAX_ZUSTAENDE: Final = 10
+MAX_WERTE: Final = 16  # Werte je Zustandsknoten
+MAX_URSACHEN: Final = 2  # verborgene Ursachen je Zustandsknoten (Rechenaufwand verdoppelt sich je Ursache)
+MAX_ANKER: Final = 100
+MAX_GEWOHNHEITEN: Final = 100
+TAGTYPEN: Final = ("alle", "werktag", "wochenende")
+STORE_KEY_PRUEFPUNKTE: Final = "homebrain.pruefpunkte"
+MAX_PRUEFPUNKTE: Final = 2000
 
 # Verlauf der Änderungen am Regelwerk (ab 0.3)
 STORE_KEY_VERLAUF: Final = "homebrain.verlauf"

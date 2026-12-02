@@ -50,10 +50,26 @@ class MerkmalStand:
     wert: bool | None = None
     grund: str = ""
     spuren: list[Spur] = field(default_factory=list)
+    # nur Folgen (Muster):
+    stufe: int = 0  # so viele Schritte sind schon erfüllt
+    stufe_zeit: datetime | None = None
+    erkannt: datetime | None = None
+    neu_noetig: bool = False  # nach einem Treffer muss Schritt 1 erst wieder enden
 
-    def rechne(self, teile: list[bool | None], jetzt: datetime) -> float | None:
-        """Neue Werte der Teile einrechnen. Gibt zurück, wann neu zu rechnen ist (Sekunden)."""
+    def rechne(
+        self,
+        teile: list[bool | None],
+        jetzt: datetime,
+        ohne: list[bool | None] | None = None,
+        lokal: datetime | None = None,
+    ) -> float | None:
+        """Neue Werte der Teile einrechnen. Gibt zurück, wann neu zu rechnen ist (Sekunden).
+
+        `ohne`: Werte der Abbruch-Bedingungen einer Folge. `lokal`: Ortszeit für „uhrzeit“.
+        """
         m = self.merkmal
+        if m.art == "uhrzeit":
+            return self._uhrzeit(lokal or jetzt)
         while len(self.spuren) < len(teile):
             self.spuren.append(Spur())
         for spur, wert in zip(self.spuren, teile, strict=False):
@@ -62,6 +78,8 @@ class MerkmalStand:
             return self._mindestens(teile, jetzt)
         if m.art == "zaehler":
             return self._zaehler(jetzt)
+        if m.art == "folge":
+            return self._folge(teile, ohne or [], jetzt)
         return self._bedingung(teile[0], jetzt)
 
     def _bedingung(self, wert: bool | None, jetzt: datetime) -> float | None:
@@ -109,3 +127,61 @@ class MerkmalStand:
         if not anstiege:
             return None
         return max(m.innerhalb_s - (jetzt - anstiege[0]).total_seconds(), 0.0)
+
+    def _folge(self, teile: list[bool | None], ohne: list[bool | None], jetzt: datetime) -> float | None:
+        """Muster: die Schritte treten der Reihe nach ein."""
+        m = self.merkmal
+        if any(ohne):
+            self.stufe = 0
+        alt = self.stufe and m.innerhalb_s > 0 and self.stufe_zeit is not None
+        if alt and (jetzt - self.stufe_zeit).total_seconds() > m.innerhalb_s:  # type: ignore[operator]
+            self.stufe = 0  # zu lange nichts: von vorn
+        if not teile[0]:
+            self.neu_noetig = False
+        while self.stufe < len(teile):
+            i, spur = self.stufe, self.spuren[self.stufe]
+            if i == 0:
+                erfuellt = bool(teile[0]) and not self.neu_noetig
+            elif m.streng:  # muss nach dem vorigen Schritt neu wahr geworden sein
+                erfuellt = bool(spur.anstiege) and spur.anstiege[-1] > self.stufe_zeit  # type: ignore[operator]
+            else:  # darf schon wahr sein oder nach dem vorigen Schritt wahr gewesen sein
+                war = spur.wahr_bis is not None and spur.wahr_bis > self.stufe_zeit  # type: ignore[operator]
+                erfuellt = bool(teile[i]) or war
+            if not erfuellt:
+                break
+            self.stufe += 1
+            self.stufe_zeit = jetzt
+        if self.stufe == len(teile):
+            self.erkannt, self.stufe, self.neu_noetig = jetzt, 0, True
+        dauer = m.nachwirkung_s or 60.0
+        if self.erkannt is not None:
+            rest = dauer - (jetzt - self.erkannt).total_seconds()
+            if rest > 0:
+                self.wert, self.grund = True, f"Ablauf erkannt vor {dauer - rest:.0f} s"
+                return rest
+        self.wert = None if all(t is None for t in teile) else False
+        self.grund = f"Schritt {self.stufe} von {len(teile)}"
+        if self.stufe and m.innerhalb_s > 0 and self.stufe_zeit is not None:
+            return max(m.innerhalb_s - (jetzt - self.stufe_zeit).total_seconds(), 0.0) + 1.0
+        return None
+
+    def _uhrzeit(self, lokal: datetime) -> float | None:
+        m = self.merkmal
+        try:
+            von = int(m.von[:2]) * 60 + int(m.von[3:5])
+            bis = int(m.bis[:2]) * 60 + int(m.bis[3:5])
+        except ValueError:
+            self.wert, self.grund = None, "Uhrzeit ungültig"
+            return None
+        t = lokal.hour * 60 + lokal.minute + lokal.second / 60
+        tag = lokal.weekday()
+        if von <= bis:
+            drin = von <= t < bis
+        else:  # über Mitternacht: zählt zum Tag, an dem das Fenster begann
+            drin = t >= von or t < bis
+            if t < bis:
+                tag = (tag - 1) % 7
+        self.wert = drin and (not m.tage or tag in m.tage)
+        self.grund = f"{m.von}–{m.bis}"
+        bis_grenze = min(((g - t) % 1440) or 1440 for g in (von, bis))
+        return bis_grenze * 60 + 1.0

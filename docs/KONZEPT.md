@@ -25,6 +25,14 @@ Merkmale, Fragen und Ortsfragen sind **Knoten**; jede Quelle ist eine **gewichte
 - Reihenfolge: topologisch, bei Gleichstand Merkmale, Fragen, Ortsfragen in Listenreihenfolge; Kreise lehnt `validate()` ab.
 - Geplant: Muster (Abläufe mit Schritten und Zeitfenstern, 0.6), Zustände mit erlaubten Wegen und verborgenen Ursachen (0.7), Lernen der Gewichte und Wege (0.8).
 
+## Muster, Zustände, Messen (ab 0.6)
+- **Muster** sind Merkmale der Art `folge`: Schritte in Reihenfolge, mit Zeitgrenze und Abbruch-Bedingungen. **Tageszeit** ist die Art `uhrzeit`.
+- **Zustandsknoten** haben mehrere Werte, genau einer gilt. Zwischen den Rechnungen vergeht Zeit: Der Wert bleibt im Schnitt `verweildauer_s` und wechselt nur auf erlaubten Wegen; Tore öffnen oder sperren Wege. Dann zählen die Beobachtungen: Jede sagt, wie wahrscheinlich sie zutrifft, wenn ihr Wert gilt (`trifft`), und wie wahrscheinlich sonst (`sonst`). Eine **verborgene Ursache** erklärt Widersprüche: Meldet der Sender „fern“, obwohl kein Weg nach draußen offen war, sinkt nicht „das Tier ist da“, sondern „der Sender ist am Tier“.
+- Eine anhaltende Beobachtung ist kein neuer Beweis in jeder Sekunde: voll bei Änderung, sonst einmal je Takt.
+- **Sichere Momente** (Anker und Rückmeldungen) sind die Wahrheit, an der alles gemessen wird. Jeder schreibt einen Prüfpunkt mit Vermutung, Wahrheit und Kanten-Werten.
+- **Nachrechner:** Derselbe Rechenkern läuft über die aufgezeichnete Vergangenheit. Eine Änderung gilt als besser, wenn sie an den Prüfpunkten öfter trifft und nicht mehr flattert. Ohne Prüfpunkte gibt es kein Urteil.
+- **Gewohnheiten** sind Kanten wie alle anderen (24 Werte je Stunde), sichtbar und änderbar; der Nachrechner schlägt sie aus dem Verlauf vor, übernimmt aber nichts selbst.
+
 ## Ortsfragen: Rechnung
 - Harte Weg-Bedingung trifft zu → „weg“. Sonst Punkte je Raum: belegt/frei, Hinweise, Gedächtnis, Nachbar, Ausschluss.
 - Gewogene Weg-Hinweise: „weg“ tritt wie ein Raum an (`weg_grundwert` + Punkte).

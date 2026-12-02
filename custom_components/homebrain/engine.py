@@ -51,6 +51,7 @@ class Beitrag:
     trifft_zu: bool | None  # None = weiß nicht (Quelle nicht verfügbar)
     punkte: float  # 0, wenn er nicht zutrifft oder unbekannt ist
     gezaehlt: bool = True  # False: ein stärkerer Hinweis seiner Gruppe zählt statt ihm
+    ist_daten: bool = True  # False: Gewohnheit (zählt Punkte, aber nicht als „Daten vorhanden“)
 
 
 @dataclass
@@ -65,7 +66,7 @@ class Ergebnis:
     def grund(self, frage: Frage, antwort: bool) -> str:
         """Klartext: die stärksten Hinweise in Richtung der Antwort."""
         if not self.daten_ok:
-            fehlend = [b.hinweis.name for b in self.beitraege if b.trifft_zu is None]
+            fehlend = [b.hinweis.name for b in self.beitraege if b.trifft_zu is None and b.ist_daten]
             text = "Zu wenige Hinweise"
             if fehlend:
                 text += ": " + ", ".join(fehlend[:3]) + " nicht verfügbar"
@@ -85,7 +86,7 @@ def rechne(frage: Frage, beitraege: list[Beitrag]) -> Ergebnis:
     ):
         b.gezaehlt = zaehlt
     punkte = frage.startwert + sum(b.punkte for b in beitraege if b.gezaehlt)
-    bekannt = sum(1 for b in beitraege if b.trifft_zu is not None)
+    bekannt = sum(1 for b in beitraege if b.trifft_zu is not None and b.ist_daten)
     daten_ok = bekannt >= frage.mindest_hinweise
     return Ergebnis(
         punkte=punkte,
@@ -111,8 +112,8 @@ class Antwortzustand:
             return frage.vorgabe_ohne_daten
         prozent = ergebnis.wahrscheinlichkeit * 100
         if self.antwort:
-            return prozent >= frage.kippen_nein
-        return prozent >= frage.kippen_ja
+            return prozent >= frage.grenze_nein
+        return prozent >= frage.grenze_ja
 
     def aktualisiere(self, frage: Frage, ergebnis: Ergebnis, jetzt: datetime) -> bool:
         """Neues Ergebnis einrechnen. Gibt True zurück, wenn sich die Antwort ändert."""

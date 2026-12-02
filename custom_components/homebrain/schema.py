@@ -13,6 +13,8 @@ from typing import Any
 
 from .const import (
     BEDINGUNGEN,
+    MAX_URSACHEN,
+    MAX_WERTE,
     MERKMAL_ARTEN,
     MINDESTDAUER_MAX_S,
     NACHWIRKUNG_MAX_S,
@@ -22,16 +24,18 @@ from .const import (
     PUNKTE_MAX,
     PUNKTE_MIN,
     SEIT_MINDESTENS_MAX_S,
+    TAGTYPEN,
 )
 
-SCHEMA_ID = "homebrain-regelwerk/3"
+SCHEMA_ID = "homebrain-regelwerk/4"
 
 _KENNUNG = {"type": "string", "pattern": "^[a-z0-9][a-z0-9_]{0,48}[a-z0-9]$"}
 _ENTITAET = {
     "type": "string",
     "pattern": "^[a-z_]+\\.[a-z0-9_]+$",
-    "description": "Quelle: Entität, „merkmal.<id>“ (Ja/Nein) oder „schluss.<frage|ortsfrage>“ "
-    "(Wahrscheinlichkeit; bei Ortsfragen Raum als Wert der Bedingung)",
+    "description": "Quelle: Entität, „merkmal.<id>“ (Ja/Nein) oder „schluss.<frage|ortsfrage|zustand>“ "
+    "(Wahrscheinlichkeit; bei Ortsfragen und Zustandsknoten der Raum bzw. Wert als Wert der Bedingung, "
+    "bei Zustandsknoten mit „attribut“ = Kennung einer verborgenen Ursache deren Wahrscheinlichkeit)",
 }
 _GRUPPE = {
     "type": ["string", "null"],
@@ -59,6 +63,12 @@ def _bedingung() -> dict[str, Any]:
                 "zählt erst, wenn es so lange gilt", type="number", minimum=0, maximum=SEIT_MINDESTENS_MAX_S
             ),
             "attribut": _txt("statt des Zustands dieses Attribut der Quelle prüfen", type=["string", "null"]),
+            "veraltet_nach_s": _txt(
+                "hat die Quelle so lange nichts gemeldet, zählt sie als „weiß nicht“ (0 = nie)",
+                type="number",
+                minimum=0,
+                maximum=SEIT_MINDESTENS_MAX_S,
+            ),
         },
     }
 
@@ -106,6 +116,12 @@ def regelwerk_schema() -> dict[str, Any]:
             "vorgabe_ohne_daten": _txt("Antwort, wenn zu wenige Quellen verfügbar sind", type="boolean"),
             "mindest_hinweise": {"type": "integer", "minimum": 0},
             "aktiv": {"type": "boolean"},
+            "kosten_falsch_ja": _txt(
+                "wie schlimm ein falsches Ja ist (mit kosten_falsch_nein > 0 ersetzt das die Kipp-Grenzen)",
+                type="number",
+                minimum=0,
+            ),
+            "kosten_falsch_nein": _txt("wie schlimm ein falsches Nein ist", type="number", minimum=0),
         },
     }
     hinweis = {
@@ -193,16 +209,152 @@ def regelwerk_schema() -> dict[str, Any]:
             "name": {"type": "string"},
             "art": _txt(
                 "bedingung: Quelle+Bedingung (mit nachwirkung_s); mindestens: anzahl der teile "
-                "innerhalb_s; zaehler: Bedingung anzahl Mal wahr innerhalb_s",
+                "innerhalb_s; zaehler: Bedingung anzahl Mal wahr innerhalb_s; folge: die teile treten "
+                "der Reihe nach ein (Muster); uhrzeit: zwischen von und bis",
                 enum=list(MERKMAL_ARTEN),
             ),
             "beschreibung": {"type": "string"},
             "quelle": _ENTITAET,
             "bedingung": _bedingung(),
-            "teile": _txt("nur bei mindestens", type="array", items=_bedingt(mit_punkten=False)),
+            "teile": _txt(
+                "bei mindestens: die Teile; bei folge: die Schritte in ihrer Reihenfolge",
+                type="array",
+                items=_bedingt(mit_punkten=False),
+            ),
+            "ohne": _txt(
+                "nur folge: trifft eines davon zu, beginnt der Ablauf von vorn",
+                type="array",
+                items=_bedingt(mit_punkten=False),
+            ),
+            "streng": _txt(
+                "nur folge: jeder Schritt muss nach dem vorigen neu wahr werden (sonst reicht „ist wahr“)",
+                type="boolean",
+            ),
+            "von": _txt("nur uhrzeit: Beginn „HH:MM“ (Ortszeit)", type="string"),
+            "bis": _txt("nur uhrzeit: Ende „HH:MM“; kleiner als von = über Mitternacht", type="string"),
+            "tage": _txt(
+                "nur uhrzeit: Wochentage 0 = Montag … 6 = Sonntag (leer = alle)",
+                type="array",
+                items={"type": "integer", "minimum": 0, "maximum": 6},
+            ),
             "anzahl": {"type": "integer", "minimum": 1},
             "innerhalb_s": _txt("Zeitfenster in Sekunden", **zeit),
             "nachwirkung_s": _txt("bleibt so lange wahr, nachdem die Bedingung endete", **zeit),
+            "aktiv": {"type": "boolean"},
+            "herkunft": {"type": "string"},
+        },
+    }
+    anteil = {"type": "number", "minimum": 0, "maximum": 1}
+    tor = {
+        "type": "object",
+        "required": ["von", "nach", "quelle"],
+        "additionalProperties": False,
+        "properties": {
+            "von": {"type": "string"},
+            "nach": {"type": "string"},
+            "quelle": _ENTITAET,
+            "bedingung": _bedingung(),
+            "name": {"type": "string"},
+            "faktor_zu": _txt(
+                "Stärke des Wegs bei geschlossenem Tor (0 = gesperrt)", type="number", minimum=0
+            ),
+            "faktor_offen": _txt("Stärke des Wegs bei offenem Tor", type="number", minimum=0),
+        },
+    }
+    beobachtung = {
+        "type": "object",
+        "required": ["id", "quelle", "wert"],
+        "additionalProperties": False,
+        "properties": {
+            "id": _KENNUNG,
+            "name": {"type": "string"},
+            "quelle": _ENTITAET,
+            "bedingung": _bedingung(),
+            "wert": _txt("für diesen Wert des Knotens spricht die Beobachtung", type="string"),
+            "trifft": _txt("wie oft die Quelle zutrifft, wenn der Wert stimmt", **anteil),
+            "sonst": _txt("wie oft sie zutrifft, wenn ein anderer Wert stimmt", **anteil),
+            "ursache": _txt(
+                "Kennung einer verborgenen Ursache: nur wenn sie zutrifft, sagt die Quelle etwas",
+                type=["string", "null"],
+            ),
+            "aktiv": {"type": "boolean"},
+        },
+    }
+    ursache = {
+        "type": "object",
+        "required": ["id", "name"],
+        "additionalProperties": False,
+        "properties": {
+            "id": _KENNUNG,
+            "name": {"type": "string"},
+            "anfangs": _txt("Wahrscheinlichkeit zu Beginn", **anteil),
+            "wechsel_pro_stunde": _txt("wie oft sie im Schnitt kippt", type="number", minimum=0),
+        },
+    }
+    zustand = {
+        "type": "object",
+        "required": ["id", "name", "werte"],
+        "additionalProperties": False,
+        "properties": {
+            "id": _KENNUNG,
+            "name": {"type": "string"},
+            "werte": _txt(
+                "die möglichen Werte, genau einer gilt", type="array", items=_KENNUNG, maxItems=MAX_WERTE
+            ),
+            "beschreibung": {"type": "string"},
+            "verweildauer_s": _txt("so lange bleibt ein Wert im Schnitt", type="number", minimum=1),
+            "wege": _txt(
+                "Wert → erlaubte nächste Werte (fehlt ein Wert, sind alle erlaubt)",
+                type="object",
+                additionalProperties={"type": "array", "items": {"type": "string"}},
+            ),
+            "tore": _txt("Quellen, die einen Weg öffnen oder sperren", type="array", items=tor),
+            "beobachtungen": {"type": "array", "items": beobachtung},
+            "ursachen": _txt(
+                "verborgene Ursachen, z. B. „Sender ist am Tier“",
+                type="array",
+                items=ursache,
+                maxItems=MAX_URSACHEN,
+            ),
+            "takt_s": _txt("eine anhaltende Beobachtung zählt einmal je Takt", type="number", minimum=5),
+            "min_wahrscheinlichkeit": anteil,
+            "wechsel_abstand": anteil,
+            "mindestdauer_s": {"type": "number", "minimum": 0, "maximum": MINDESTDAUER_MAX_S},
+            "aktiv": {"type": "boolean"},
+        },
+    }
+    anker = {
+        "type": "object",
+        "required": ["id", "quelle", "knoten", "wert"],
+        "additionalProperties": False,
+        "properties": {
+            "id": _KENNUNG,
+            "name": {"type": "string"},
+            "quelle": _ENTITAET,
+            "bedingung": _bedingung(),
+            "knoten": _txt("Frage, Ortsfrage oder Zustandsknoten, dessen Wahrheit feststeht", type="string"),
+            "wert": _txt("on/off, Raum, „weg“ oder Wert des Zustandsknotens", type="string"),
+            "wirkt": _txt("auch einrechnen (sonst nur als Prüfpunkt festhalten)", type="boolean"),
+            "aktiv": {"type": "boolean"},
+        },
+    }
+    gewohnheit = {
+        "type": "object",
+        "required": ["id", "knoten"],
+        "additionalProperties": False,
+        "properties": {
+            "id": _KENNUNG,
+            "knoten": {"type": "string"},
+            "wert": _txt("on/off, Raum, „weg“ oder Wert des Zustandsknotens", type="string"),
+            "tagtyp": {"enum": list(TAGTYPEN)},
+            "stunden": _txt(
+                "Wahrscheinlichkeit je Stunde 0–23 (Ortszeit)",
+                type="array",
+                items=anteil,
+                minItems=24,
+                maxItems=24,
+            ),
+            "gewicht": _txt("Kantengewicht der Gewohnheit", **_PUNKTE),
             "aktiv": {"type": "boolean"},
             "herkunft": {"type": "string"},
         },
@@ -221,6 +373,13 @@ def regelwerk_schema() -> dict[str, Any]:
             "ortsfragen": {"type": "array", "items": ortsfrage},
             "orthinweise": {"type": "array", "items": orthinweis},
             "merkmale": _txt("Zwischensignale des Schlussnetzes", type="array", items=merkmal),
+            "zustaende": _txt(
+                "Zustandsknoten: mehrere Werte mit Wegen, Toren und verborgenen Ursachen",
+                type="array",
+                items=zustand,
+            ),
+            "anker": _txt("sichere Momente: hier steht die Wahrheit fest", type="array", items=anker),
+            "gewohnheiten": _txt("was um welche Uhrzeit üblich ist", type="array", items=gewohnheit),
             "raumwechsel": _txt(
                 "Ereignis-Quellen mit Attributen von_id/nach_id", type="array", items=_ENTITAET
             ),

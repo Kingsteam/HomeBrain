@@ -2,6 +2,25 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.6.0] - 2026-12-02
+### Neu: Schlussnetz ganz (Muster, Zustände, Messen)
+- **Muster** (Merkmal-Art `folge`): die `teile[]` treten der Reihe nach ein, jeder Schritt höchstens `innerhalb_s` nach dem vorigen. `ohne[]` bricht ab, `streng` verlangt, dass jeder Schritt neu wahr wird. Ein erkannter Ablauf wirkt `nachwirkung_s` nach (Vorgabe 60 s).
+- **Tageszeit** (Merkmal-Art `uhrzeit`): `von`/`bis` als „HH:MM“ in Ortszeit, auch über Mitternacht, wahlweise nur an `tage` (0 = Montag).
+- **Zustandsknoten** (`zustaende[]`): ein Knoten mit mehreren Werten, von denen genau einer gilt. `wege` sagen, welcher Wert auf welchen folgen kann, `tore` öffnen oder sperren einen Weg, `beobachtungen` sind die gewichteten Kanten (`trifft`/`sonst`), `ursachen` sind verborgene Ja/Nein-Größen (z. B. „Sender ist am Tier“): Trifft die Ursache nicht zu, sagt die Beobachtung nichts. Gerechnet wird als Filter über die Zeit; eine anhaltende Beobachtung zählt einmal je `takt_s`, nicht bei jeder Rechnung. Entität `sensor.homebrain_<id>`; als Quelle `schluss.<id>` mit Wert, oder mit `attribut` = Ursache.
+- **Sichere Momente** (`anker[]`): Wird die Bedingung neu wahr, steht die Wahrheit eines Knotens fest. Das gibt einen Prüfpunkt (Vermutung unmittelbar davor, Wahrheit, alle Kanten-Werte als Lerndaten) und, mit `wirkt`, eine Bestätigung für den Knoten. Rückmeldungen laufen über denselben Weg (`homebrain/melden` für jeden Knoten).
+- **Gewohnheiten** (`gewohnheiten[]`): 24 Wahrscheinlichkeiten je Stunde, wahlweise nur Werktag oder Wochenende, als Kante in Frage, Ortsfrage oder Zustandsknoten. Zählt bei Fragen nicht als Messwert (`daten_ok` braucht weiter einen Sensor).
+- **Fehlerkosten** je Frage (`kosten_falsch_ja`, `kosten_falsch_nein`): Sind beide gesetzt, ergeben sich die Kipp-Grenzen daraus (falsches Ja teuer → Ja erst bei hoher Wahrscheinlichkeit).
+- **Bilanz** (`gewichte.ueberzaehlig`): Sieht das Radar in einem Raum mehr Figuren, als bekannte Bewohner dort sind, spricht das für diesen Raum. Der Ausschluss rechnet jetzt mit der Zahl der anderen dort.
+- **Veraltete Quellen** (`bedingung.veraltet_nach_s`): Hat eine Quelle so lange nichts gemeldet, zählt sie als „weiß nicht“.
+- **Nachrechner** (`homebrain/nachrechnen`): rechnet das geltende Regelwerk und wahlweise einen Entwurf über die aufgezeichneten letzten Tage. Kennzahlen je Knoten: Wechsel pro Tag, Flattern, Zeitanteile, Treffer an Prüfpunkten, Verzug; mit Entwurf ein Vergleich mit Urteil. Mit `gewohnheiten: true` Vorschläge für Gewohnheiten aus dem Verlauf. Ändert nichts.
+- **Sensor-Gesundheit** (`homebrain/gesundheit`): je Quelle verfügbar, Alter der letzten Meldung, Anteil der Zeit im Widerspruch zur Antwort.
+- `homebrain/pruefpunkte`: sichere Momente und Trefferquote je Knoten. Änderungsarten `zustand`, `anker`, `gewohnheit`. Schema `homebrain-regelwerk/4`.
+### Geändert
+- Der Rechenkern (`rechner.py`) läuft ohne Home Assistant; `core.py` hört nur noch auf Quellen und Zeitgeber. Derselbe Kern rechnet im Betrieb und im Nachrechner.
+### Hinweis
+- Zustandsknoten, Muster und Kanten-Zeiten der Sensor-Gesundheit fangen nach einem Neustart neu an.
+- Der Nachrechner liest die Datenbank von Home Assistant (Recorder). Attribute, die dort nicht aufgezeichnet werden, fehlen ihm.
+
 ## [0.5.0] - 2026-12-02
 ### Neu: Schlussnetz (Stufe 1)
 - **Merkmale** (`merkmale[]`): benannte Zwischensignale. Arten `bedingung` (mit `nachwirkung_s`: „Tür war in den letzten 2 Minuten offen“), `mindestens` (`anzahl` von `teile[]` innerhalb von `innerhalb_s`: Kombination), `zaehler` (Bedingung `anzahl` Mal wahr innerhalb von `innerhalb_s`).

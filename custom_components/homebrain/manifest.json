@@ -1,6 +1,9 @@
 {
   "domain": "homebrain",
   "name": "HomeBrain",
+  "after_dependencies": [
+    "recorder"
+  ],
   "codeowners": [],
   "config_flow": true,
   "dependencies": [],
@@ -10,5 +13,5 @@
   "issue_tracker": "https://github.com/Kingsteam/HomeBrain/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.5.0"
+  "version": "0.6.0"
 }

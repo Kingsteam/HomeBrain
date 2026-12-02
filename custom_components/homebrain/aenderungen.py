@@ -18,6 +18,9 @@ ARTEN: dict[str, str] = {
     "ortsfrage": "ortsfragen",
     "orthinweis": "orthinweise",
     "merkmal": "merkmale",
+    "zustand": "zustaende",
+    "anker": "anker",
+    "gewohnheit": "gewohnheiten",
 }
 GANZES = "regelwerk"  # Eintrag im Verlauf für „ganzes Regelwerk ersetzt“
 

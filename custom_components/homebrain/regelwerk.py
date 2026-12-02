@@ -13,11 +13,16 @@ from typing import Any
 from .const import (
     ATTR_PERSONEN,
     BEDINGUNGEN,
+    MAX_ANKER,
     MAX_FRAGEN,
+    MAX_GEWOHNHEITEN,
     MAX_HINWEISE,
     MAX_MERKMALE,
     MAX_ORTSFRAGEN,
     MAX_RAEUME,
+    MAX_URSACHEN,
+    MAX_WERTE,
+    MAX_ZUSTAENDE,
     MERKMAL_ARTEN,
     MINDESTDAUER_MAX_S,
     NACHWIRKUNG_MAX_S,
@@ -29,6 +34,7 @@ from .const import (
     PUNKTE_MAX,
     PUNKTE_MIN,
     SEIT_MINDESTENS_MAX_S,
+    TAGTYPEN,
     VERWEIS_MERKMAL,
     VERWEIS_SCHLUSS,
 )
@@ -37,6 +43,7 @@ _ID = re.compile(r"^[a-z0-9][a-z0-9_]{0,48}[a-z0-9]$")
 _ENTITY = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 _STANDARD_BEDINGUNG: dict[str, Any] = {"art": "zustand_ist", "wert": "on"}
 _JA_NEIN = ("on", "off")
+_UHR = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _EIGEN = "homebrain_"  # Präfix der eigenen Entitäten (Fragen, Ortsfragen)
 
 
@@ -68,6 +75,25 @@ class Frage:
     vorgabe_ohne_daten: bool = False  # Antwort, wenn zu wenige Hinweise bekannt sind
     mindest_hinweise: int = 1  # ab so vielen bekannten Hinweisen gilt daten_ok
     aktiv: bool = True
+    # Fehlerkosten: wie teuer ein falsches Ja bzw. ein falsches Nein ist (beliebige Einheit).
+    # Sind beide gesetzt, ergibt sich daraus die Kipp-Schwelle (statt kippen_ja/kippen_nein).
+    kosten_falsch_ja: float = 0.0
+    kosten_falsch_nein: float = 0.0
+
+    @property
+    def grenze_ja(self) -> float:
+        """Ab dieser Wahrscheinlichkeit (%) springt Nein auf Ja."""
+        if self.kosten_falsch_ja > 0 and self.kosten_falsch_nein > 0:
+            mitte = 100 * self.kosten_falsch_ja / (self.kosten_falsch_ja + self.kosten_falsch_nein)
+            return min(max(mitte + 5, 2.0), 98.0)
+        return self.kippen_ja
+
+    @property
+    def grenze_nein(self) -> float:
+        """Unter dieser Wahrscheinlichkeit (%) springt Ja auf Nein."""
+        if self.kosten_falsch_ja > 0 and self.kosten_falsch_nein > 0:
+            return max(self.grenze_ja - 10, 1.0)
+        return self.kippen_nein
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Frage:
@@ -83,6 +109,8 @@ class Frage:
             vorgabe_ohne_daten=bool(data.get("vorgabe_ohne_daten", False)),
             mindest_hinweise=int(data.get("mindest_hinweise", 1)),
             aktiv=bool(data.get("aktiv", True)),
+            kosten_falsch_ja=float(data.get("kosten_falsch_ja", 0.0)),
+            kosten_falsch_nein=float(data.get("kosten_falsch_nein", 0.0)),
         )
 
 
@@ -95,6 +123,8 @@ class Bedingung:
     seit_mindestens_s: float = 0.0
     # Statt des Zustands ein Attribut der Quelle prüfen (z. B. „personen“).
     attribut: str | None = None
+    # Hat die Quelle so lange nichts gemeldet, zählt sie als „weiß nicht“ (0 = nie)
+    veraltet_nach_s: float = 0.0
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Bedingung:
@@ -103,6 +133,7 @@ class Bedingung:
             wert=data.get("wert"),
             seit_mindestens_s=float(data.get("seit_mindestens_s", 0.0)),
             attribut=str(data["attribut"]) if data.get("attribut") else None,
+            veraltet_nach_s=float(data.get("veraltet_nach_s", 0.0)),
         )
 
 
@@ -202,6 +233,7 @@ class Gewichte:
     weg_grundwert: float = ORT_GEWICHTE["weg_grundwert"]  # Punkte für „weg“ ohne Hinweis
     min_wahrscheinlichkeit: float = ORT_GEWICHTE["min_wahrscheinlichkeit"]  # darunter „unbekannt“
     wechsel_abstand: float = ORT_GEWICHTE["wechsel_abstand"]  # so weit muss Neues vorne liegen
+    ueberzaehlig: float = ORT_GEWICHTE["ueberzaehlig"]  # Bilanz: eine Figur mehr als bekannte Bewohner
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> Gewichte:
@@ -297,6 +329,12 @@ class Merkmal:
     - mindestens: von den Teilen treffen mindestens `anzahl` zu; ein Teil zählt
       noch innerhalb_s Sekunden, nachdem er zutraf („2 von 3 in 3 Minuten“).
     - zaehler: die Bedingung wurde innerhalb_s Sekunden mindestens `anzahl` Mal wahr.
+    - folge (Muster): die Teile treten der Reihe nach ein, jeder höchstens innerhalb_s
+      nach dem vorigen. `streng`: ein Schritt muss nach dem vorigen NEU wahr werden;
+      sonst darf er schon wahr sein. Trifft ein Eintrag aus `ohne` zu, beginnt die
+      Folge von vorn. Erkannt bleibt sie nachwirkung_s lang wahr.
+    - uhrzeit: zwischen `von` und `bis` (Ortszeit, auch über Mitternacht), an den
+      Wochentagen `tage` (0 = Montag; leer = alle).
     """
 
     id: str
@@ -311,6 +349,11 @@ class Merkmal:
     nachwirkung_s: float = 0.0
     aktiv: bool = True
     herkunft: str = "von Hand"
+    ohne: list[Bedingt] = field(default_factory=list)
+    streng: bool = False
+    von: str = ""
+    bis: str = ""
+    tage: list[int] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Merkmal:
@@ -327,6 +370,197 @@ class Merkmal:
             nachwirkung_s=float(data.get("nachwirkung_s", 0.0)),
             aktiv=bool(data.get("aktiv", True)),
             herkunft=str(data.get("herkunft", "von Hand")),
+            ohne=[Bedingt.from_dict(b) for b in data.get("ohne", [])],
+            streng=bool(data.get("streng", False)),
+            von=str(data.get("von", "")),
+            bis=str(data.get("bis", "")),
+            tage=[int(t) for t in data.get("tage", [])],
+        )
+
+
+@dataclass
+class Anker:
+    """Ein sicherer Moment: Trifft die Bedingung neu zu, steht die Wahrheit eines Knotens fest.
+
+    Beispiel: Taste am Bett gedrückt → Ortsfrage „person_raum“ ist „schlafzimmer“.
+    Jeder Anker liefert einen Prüfpunkt (was meinte HomeBrain unmittelbar davor?)
+    und, mit `wirkt`, eine Bestätigung für den Knoten.
+    """
+
+    id: str
+    name: str
+    quelle: str
+    bedingung: Bedingung
+    knoten: str  # Frage, Ortsfrage oder Zustandsknoten
+    wert: str  # on/off, Raum, weg oder Wert des Zustandsknotens
+    wirkt: bool = True
+    aktiv: bool = True
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Anker:
+        return cls(
+            id=str(data["id"]),
+            name=str(data.get("name") or data["id"]),
+            quelle=str(data["quelle"]),
+            bedingung=_bedingung(data),
+            knoten=str(data["knoten"]),
+            wert=str(data["wert"]),
+            wirkt=bool(data.get("wirkt", True)),
+            aktiv=bool(data.get("aktiv", True)),
+        )
+
+
+@dataclass
+class Gewohnheit:
+    """Was um diese Uhrzeit üblich ist: 24 Wahrscheinlichkeiten (je Stunde, Ortszeit).
+
+    Zählt als Kante in den Knoten: bei Fragen für Ja/Nein, bei Ortsfragen und
+    Zustandsknoten für den Wert `wert`. Gelernt aus dem Verlauf, hier sichtbar und änderbar.
+    """
+
+    id: str
+    knoten: str
+    wert: str = "on"
+    tagtyp: str = "alle"  # alle | werktag | wochenende
+    stunden: list[float] = field(default_factory=lambda: [0.5] * 24)
+    gewicht: float = 1.0
+    aktiv: bool = True
+    herkunft: str = "von Hand"
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Gewohnheit:
+        return cls(
+            id=str(data["id"]),
+            knoten=str(data["knoten"]),
+            wert=str(data.get("wert", "on")),
+            tagtyp=str(data.get("tagtyp", "alle")),
+            stunden=[float(x) for x in data.get("stunden", [0.5] * 24)],
+            gewicht=float(data.get("gewicht", 1.0)),
+            aktiv=bool(data.get("aktiv", True)),
+            herkunft=str(data.get("herkunft", "von Hand")),
+        )
+
+
+@dataclass
+class Tor:
+    """Ein Weg im Zustandsknoten, der nur offen ist, wenn die Bedingung zutrifft."""
+
+    von: str
+    nach: str
+    quelle: str
+    bedingung: Bedingung
+    name: str = ""
+    faktor_zu: float = 0.0  # so stark ist der Weg bei geschlossenem Tor (0 = gesperrt)
+    faktor_offen: float = 1.0  # so stark bei offenem Tor (größer = wahrscheinlicher als andere Wege)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Tor:
+        return cls(
+            von=str(data["von"]),
+            nach=str(data["nach"]),
+            quelle=str(data["quelle"]),
+            bedingung=_bedingung(data),
+            name=str(data.get("name") or data["quelle"]),
+            faktor_zu=float(data.get("faktor_zu", 0.0)),
+            faktor_offen=float(data.get("faktor_offen", 1.0)),
+        )
+
+
+@dataclass
+class Beobachtung:
+    """Eine gewichtete Kante in einen Zustandsknoten.
+
+    Trifft die Quelle zu, ist das `trifft`-wahrscheinlich, wenn der Zustand `wert`
+    ist, und `sonst`-wahrscheinlich bei jedem anderen Wert. Mit `ursache` sagt die
+    Quelle nur dann etwas, wenn diese verborgene Ursache zutrifft.
+    """
+
+    id: str
+    name: str
+    quelle: str
+    bedingung: Bedingung
+    wert: str
+    trifft: float = 0.8
+    sonst: float = 0.2
+    ursache: str | None = None
+    aktiv: bool = True
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Beobachtung:
+        return cls(
+            id=str(data["id"]),
+            name=str(data.get("name") or data["id"]),
+            quelle=str(data["quelle"]),
+            bedingung=_bedingung(data),
+            wert=str(data["wert"]),
+            trifft=float(data.get("trifft", 0.8)),
+            sonst=float(data.get("sonst", 0.2)),
+            ursache=str(data["ursache"]) if data.get("ursache") else None,
+            aktiv=bool(data.get("aktiv", True)),
+        )
+
+
+@dataclass
+class Ursache:
+    """Verborgene Ja/Nein-Ursache eines Zustandsknotens, z. B. „Halsband am Hund“."""
+
+    id: str
+    name: str
+    anfangs: float = 0.9  # Wahrscheinlichkeit zu Beginn
+    wechsel_pro_stunde: float = 0.2  # wie oft sie im Schnitt kippt
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Ursache:
+        return cls(
+            id=str(data["id"]),
+            name=str(data.get("name") or data["id"]),
+            anfangs=float(data.get("anfangs", 0.9)),
+            wechsel_pro_stunde=float(data.get("wechsel_pro_stunde", 0.2)),
+        )
+
+
+@dataclass
+class Zustand:
+    """Knoten mit mehreren Werten, der sich nur entlang erlaubter Wege ändert.
+
+    Gerechnet wird als Filter über die Zeit: Der Zustand bleibt im Schnitt
+    `verweildauer_s`, wechselt nur auf erlaubten `wege` (fehlt ein Wert, sind alle
+    Ziele erlaubt), `tore` öffnen oder sperren einzelne Wege, `beobachtungen`
+    sind die gewichteten Kanten. Anhaltende Beobachtungen zählen einmal je `takt_s`.
+    """
+
+    id: str
+    name: str
+    werte: list[str] = field(default_factory=list)
+    beschreibung: str = ""
+    verweildauer_s: float = 600.0
+    wege: dict[str, list[str]] = field(default_factory=dict)
+    tore: list[Tor] = field(default_factory=list)
+    beobachtungen: list[Beobachtung] = field(default_factory=list)
+    ursachen: list[Ursache] = field(default_factory=list)
+    takt_s: float = 60.0
+    min_wahrscheinlichkeit: float = 0.4
+    wechsel_abstand: float = 0.15
+    mindestdauer_s: float = 5.0
+    aktiv: bool = True
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Zustand:
+        return cls(
+            id=str(data["id"]),
+            name=str(data.get("name") or data["id"]),
+            werte=[str(w) for w in data.get("werte", [])],
+            beschreibung=str(data.get("beschreibung", "")),
+            verweildauer_s=float(data.get("verweildauer_s", 600.0)),
+            wege={str(k): [str(x) for x in v] for k, v in (data.get("wege") or {}).items()},
+            tore=[Tor.from_dict(t) for t in data.get("tore", [])],
+            beobachtungen=[Beobachtung.from_dict(b) for b in data.get("beobachtungen", [])],
+            ursachen=[Ursache.from_dict(u) for u in data.get("ursachen", [])],
+            takt_s=float(data.get("takt_s", 60.0)),
+            min_wahrscheinlichkeit=float(data.get("min_wahrscheinlichkeit", 0.4)),
+            wechsel_abstand=float(data.get("wechsel_abstand", 0.15)),
+            mindestdauer_s=float(data.get("mindestdauer_s", 5.0)),
+            aktiv=bool(data.get("aktiv", True)),
         )
 
 
@@ -341,6 +575,9 @@ class Regelwerk:
     ortsfragen: list[Ortsfrage] = field(default_factory=list)
     orthinweise: list[OrtHinweis] = field(default_factory=list)
     merkmale: list[Merkmal] = field(default_factory=list)
+    zustaende: list[Zustand] = field(default_factory=list)
+    anker: list[Anker] = field(default_factory=list)
+    gewohnheiten: list[Gewohnheit] = field(default_factory=list)
     # Ereignis-Entitäten mit Attributen von_id/nach_id: „jemand ging von A nach B“
     raumwechsel: list[str] = field(default_factory=list)
     geaendert_von: str = ""
@@ -356,6 +593,9 @@ class Regelwerk:
             ortsfragen=[Ortsfrage.from_dict(o) for o in data.get("ortsfragen", [])],
             orthinweise=[OrtHinweis.from_dict(h) for h in data.get("orthinweise", [])],
             merkmale=[Merkmal.from_dict(m) for m in data.get("merkmale", [])],
+            zustaende=[Zustand.from_dict(z) for z in data.get("zustaende", [])],
+            anker=[Anker.from_dict(a) for a in data.get("anker", [])],
+            gewohnheiten=[Gewohnheit.from_dict(g) for g in data.get("gewohnheiten", [])],
             raumwechsel=[str(r) for r in data.get("raumwechsel", [])],
             geaendert_von=str(data.get("geaendert_von", "")),
             grund=str(data.get("grund", "")),
@@ -366,6 +606,12 @@ class Regelwerk:
 
     def orthinweise_fuer(self, ortsfrage_id: str) -> list[OrtHinweis]:
         return [h for h in self.orthinweise if h.ortsfrage == ortsfrage_id and h.aktiv]
+
+    def zustand(self, zustand_id: str) -> Zustand | None:
+        return next((z for z in self.zustaende if z.id == zustand_id), None)
+
+    def gewohnheiten_fuer(self, knoten: str) -> list[Gewohnheit]:
+        return [g for g in self.gewohnheiten if g.knoten == knoten and g.aktiv]
 
     def merkmal(self, merkmal_id: str) -> Merkmal | None:
         return next((m for m in self.merkmale if m.id == merkmal_id), None)
@@ -386,11 +632,16 @@ class Regelwerk:
             for b in h.auch:
                 k.append((("ortsfrage", h.ortsfrage), f"Ort-Hinweis {h.id!r} (auch)", b.quelle, b.bedingung))
         for m in self.merkmale:
-            if m.art == "mindestens":
-                for b in m.teile:
+            if m.art in ("mindestens", "folge"):
+                for b in [*m.teile, *m.ohne]:
                     k.append((("merkmal", m.id), f"Merkmal {m.id!r}", b.quelle, b.bedingung))
-            else:
+            elif m.art != "uhrzeit":
                 k.append((("merkmal", m.id), f"Merkmal {m.id!r}", m.quelle, m.bedingung))
+        for z in self.zustaende:
+            for t in z.tore:
+                k.append((("zustand", z.id), f"Zustand {z.id!r} (Tor)", t.quelle, t.bedingung))
+            for bo in z.beobachtungen:
+                k.append((("zustand", z.id), f"Beobachtung {bo.id!r}", bo.quelle, bo.bedingung))
         return k
 
     def _ziel(self, quelle: str) -> tuple[str, str] | None:
@@ -409,6 +660,8 @@ class Regelwerk:
                     return ("frage", kennung)
                 if domaene == "sensor" and self.ortsfrage(kennung):
                     return ("ortsfrage", kennung)
+                if domaene == "sensor" and self.zustand(kennung):
+                    return ("zustand", kennung)
             return None
         if art == VERWEIS_MERKMAL and self.merkmal(ziel):
             return ("merkmal", ziel)
@@ -417,6 +670,8 @@ class Regelwerk:
                 return ("frage", ziel)
             if self.ortsfrage(ziel):
                 return ("ortsfrage", ziel)
+            if self.zustand(ziel):
+                return ("zustand", ziel)
         return None
 
     def reihenfolge(self) -> tuple[list[tuple[str, str]], list[str]]:
@@ -429,6 +684,7 @@ class Regelwerk:
             [("merkmal", m.id) for m in self.merkmale]
             + [("frage", f.id) for f in self.fragen]
             + [("ortsfrage", o.id) for o in self.ortsfragen]
+            + [("zustand", z.id) for z in self.zustaende]
         )
         abh: dict[tuple[str, str], set[tuple[str, str]]] = {n: set() for n in knoten}
         for n, _wo, quelle, _b in self.kanten():
@@ -567,16 +823,24 @@ class Regelwerk:
             if m.art not in MERKMAL_ARTEN:
                 fehler.append(f"{wo}: art muss {', '.join(MERKMAL_ARTEN)} sein")
                 continue
-            if m.art == "mindestens":
+            if m.art == "uhrzeit":
+                if not (_UHR.match(m.von) and _UHR.match(m.bis)):
+                    fehler.append(f"{wo}: von und bis als HH:MM angeben")
+                if any(not 0 <= t <= 6 for t in m.tage):
+                    fehler.append(f"{wo}: tage sind 0 (Montag) bis 6 (Sonntag)")
+            elif m.art in ("mindestens", "folge"):
                 if not m.teile:
                     fehler.append(f"{wo}: braucht Teile")
-                elif not 1 <= m.anzahl <= len(m.teile):
+                elif m.art == "mindestens" and not 1 <= m.anzahl <= len(m.teile):
                     fehler.append(f"{wo}: anzahl muss zwischen 1 und {len(m.teile)} liegen")
-                for b in m.teile:
+                elif m.art == "folge" and len(m.teile) < 2:
+                    fehler.append(f"{wo}: eine Folge braucht mindestens 2 Schritte")
+                for b in [*m.teile, *m.ohne]:
                     fehler.extend(_pruefe_bedingt(wo, b))
             else:
                 if not m.quelle:
                     fehler.append(f"{wo}: braucht eine Quelle")
+                    continue
                 else:
                     fehler.extend(_pruefe_bedingt(wo, Bedingt(m.name, m.quelle, m.bedingung)))
                 if m.art == "zaehler" and (m.anzahl < 1 or m.innerhalb_s <= 0):
@@ -584,8 +848,13 @@ class Regelwerk:
             for feld in ("innerhalb_s", "nachwirkung_s"):
                 if not 0 <= getattr(m, feld) <= NACHWIRKUNG_MAX_S:
                     fehler.append(f"{wo}: {feld} außerhalb 0-{NACHWIRKUNG_MAX_S}")
+        fehler.extend(self._validate_zustaende())
         raeume = {r.id for r in self.raeume} | {ORT_WEG, ORT_UNBEKANNT}
-        for _n, wo, quelle, b in self.kanten():
+        verweise = [(wo, q, b) for _n, wo, q, b in self.kanten()]
+        verweise += [(f"Anker {a.id!r}", a.quelle, a.bedingung) for a in self.anker]
+        for wo, quelle, b in verweise:
+            if not 0 <= b.veraltet_nach_s <= SEIT_MINDESTENS_MAX_S:
+                fehler.append(f"{wo}: veraltet_nach_s außerhalb 0-{SEIT_MINDESTENS_MAX_S}")
             art, ziel = verweis(quelle)
             if art == "entitaet":
                 continue
@@ -602,9 +871,121 @@ class Regelwerk:
             elif self.ortsfrage(ziel):
                 if b.art not in ("zustand_ist", "zustand_nicht") or str(b.wert) not in raeume:
                     fehler.append(f"{wo}: bei einer Ortsfrage zustand_ist/zustand_nicht mit Raum oder weg")
+            elif (z := self.zustand(ziel)) is not None:
+                if b.art not in ("zustand_ist", "zustand_nicht"):
+                    fehler.append(f"{wo}: bei einem Zustandsknoten zustand_ist/zustand_nicht")
+                elif b.attribut:
+                    if b.attribut not in {u.id for u in z.ursachen} or str(b.wert) not in _JA_NEIN:
+                        fehler.append(f"{wo}: Ursache {b.attribut!r} gibt es in {ziel!r} nicht (Wert on/off)")
+                elif str(b.wert) not in [*z.werte, ORT_UNBEKANNT]:
+                    fehler.append(f"{wo}: {ziel!r} hat keinen Wert {b.wert!r}")
             else:
-                fehler.append(f"{wo}: Schluss {ziel!r} gibt es nicht (Frage oder Ortsfrage)")
+                fehler.append(f"{wo}: Schluss {ziel!r} gibt es nicht (Frage, Ortsfrage, Zustandsknoten)")
+        fehler.extend(self._validate_anker_gewohnheiten(raeume))
         fehler.extend(self.reihenfolge()[1])
+        return fehler
+
+    def werte_von(self, knoten: str) -> list[str] | None:
+        """Welche Werte ein Knoten annehmen kann (None = Knoten gibt es nicht)."""
+        if self.frage(knoten):
+            return list(_JA_NEIN)
+        if self.ortsfrage(knoten):
+            return [r.id for r in self.raeume] + [ORT_WEG]
+        if (z := self.zustand(knoten)) is not None:
+            return list(z.werte)
+        return None
+
+    def _validate_zustaende(self) -> list[str]:
+        fehler: list[str] = []
+        if len(self.zustaende) > MAX_ZUSTAENDE:
+            fehler.append(f"Zu viele Zustandsknoten ({len(self.zustaende)} > {MAX_ZUSTAENDE})")
+        vergeben = {f.id for f in self.fragen} | {o.id for o in self.ortsfragen}
+        for z in self.zustaende:
+            wo = f"Zustand {z.id!r}"
+            if not _ID.match(z.id):
+                fehler.append(f"{wo}: Kennung nur a-z, 0-9, _ (2-50 Zeichen)")
+            if z.id in vergeben:
+                fehler.append(f"{wo}: Kennung doppelt (auch nicht gleich einer Frage oder Ortsfrage)")
+            vergeben.add(z.id)
+            if not 2 <= len(z.werte) <= MAX_WERTE or len(set(z.werte)) != len(z.werte):
+                fehler.append(f"{wo}: braucht 2 bis {MAX_WERTE} verschiedene Werte")
+            if any(not _ID.match(w) or w == ORT_UNBEKANNT for w in z.werte):
+                fehler.append(f"{wo}: Werte nur a-z, 0-9, _ (2-50 Zeichen), nicht „unbekannt“")
+            if not 10 <= z.verweildauer_s <= SEIT_MINDESTENS_MAX_S:
+                fehler.append(f"{wo}: verweildauer_s außerhalb 10-{SEIT_MINDESTENS_MAX_S}")
+            if not 5 <= z.takt_s <= 3600:
+                fehler.append(f"{wo}: takt_s außerhalb 5-3600")
+            if not 0 <= z.min_wahrscheinlichkeit <= 0.95 or not 0 <= z.wechsel_abstand <= 0.5:
+                fehler.append(f"{wo}: min_wahrscheinlichkeit 0-0.95, wechsel_abstand 0-0.5")
+            if not 0 <= z.mindestdauer_s <= MINDESTDAUER_MAX_S:
+                fehler.append(f"{wo}: mindestdauer_s außerhalb 0-{MINDESTDAUER_MAX_S}")
+            for von, ziele in z.wege.items():
+                if von not in z.werte or any(n not in z.werte or n == von for n in ziele):
+                    fehler.append(f"{wo}: Weg von {von!r} nennt unbekannte Werte")
+            if len(z.ursachen) > MAX_URSACHEN:
+                fehler.append(f"{wo}: höchstens {MAX_URSACHEN} Ursachen")
+            uids = [u.id for u in z.ursachen]
+            for u in z.ursachen:
+                if not _ID.match(u.id) or uids.count(u.id) > 1:
+                    fehler.append(f"{wo}: Ursache {u.id!r}: Kennung ungültig oder doppelt")
+                if not 0 < u.anfangs < 1 or not 0 <= u.wechsel_pro_stunde <= 60:
+                    fehler.append(f"{wo}: Ursache {u.id!r}: anfangs 0-1, wechsel_pro_stunde 0-60")
+            for t in z.tore:
+                if t.von not in z.werte or t.nach not in z.werte or t.von == t.nach:
+                    fehler.append(f"{wo}: Tor {t.name!r} nennt unbekannte Werte")
+                if not 0 <= t.faktor_zu <= 100 or not 0 <= t.faktor_offen <= 100:
+                    fehler.append(f"{wo}: Tor {t.name!r}: Faktoren 0-100")
+                fehler.extend(_pruefe_bedingt(wo, Bedingt(t.name, t.quelle, t.bedingung)))
+            bids: set[str] = set()
+            for bo in z.beobachtungen:
+                wob = f"{wo}, Beobachtung {bo.id!r}"
+                if not _ID.match(bo.id) or bo.id in bids:
+                    fehler.append(f"{wob}: Kennung ungültig oder doppelt")
+                bids.add(bo.id)
+                if bo.wert not in z.werte:
+                    fehler.append(f"{wob}: Wert {bo.wert!r} gibt es nicht")
+                if not (0.01 <= bo.trifft <= 0.99 and 0.01 <= bo.sonst <= 0.99):
+                    fehler.append(f"{wob}: trifft und sonst zwischen 0.01 und 0.99")
+                if bo.ursache and bo.ursache not in uids:
+                    fehler.append(f"{wob}: Ursache {bo.ursache!r} gibt es nicht")
+                fehler.extend(_pruefe_bedingt(wob, Bedingt(bo.name, bo.quelle, bo.bedingung)))
+        return fehler
+
+    def _validate_anker_gewohnheiten(self, raeume: set[str]) -> list[str]:
+        fehler: list[str] = []
+        if len(self.anker) > MAX_ANKER:
+            fehler.append(f"Zu viele Anker ({len(self.anker)} > {MAX_ANKER})")
+        if len(self.gewohnheiten) > MAX_GEWOHNHEITEN:
+            fehler.append(f"Zu viele Gewohnheiten ({len(self.gewohnheiten)} > {MAX_GEWOHNHEITEN})")
+        ids: set[str] = set()
+        for a in self.anker:
+            wo = f"Anker {a.id!r}"
+            if not _ID.match(a.id) or a.id in ids:
+                fehler.append(f"{wo}: Kennung ungültig oder doppelt")
+            ids.add(a.id)
+            fehler.extend(_pruefe_bedingt(wo, Bedingt(a.name, a.quelle, a.bedingung)))
+            werte = self.werte_von(a.knoten)
+            if werte is None:
+                fehler.append(f"{wo}: Knoten {a.knoten!r} gibt es nicht")
+            elif a.wert not in werte:
+                fehler.append(f"{wo}: {a.knoten!r} hat keinen Wert {a.wert!r}")
+        ids = set()
+        for g in self.gewohnheiten:
+            wo = f"Gewohnheit {g.id!r}"
+            if not _ID.match(g.id) or g.id in ids:
+                fehler.append(f"{wo}: Kennung ungültig oder doppelt")
+            ids.add(g.id)
+            werte = self.werte_von(g.knoten)
+            if werte is None:
+                fehler.append(f"{wo}: Knoten {g.knoten!r} gibt es nicht")
+            elif g.wert not in werte:
+                fehler.append(f"{wo}: {g.knoten!r} hat keinen Wert {g.wert!r}")
+            if g.tagtyp not in TAGTYPEN:
+                fehler.append(f"{wo}: tagtyp muss {', '.join(TAGTYPEN)} sein")
+            if len(g.stunden) != 24 or any(not 0 <= x <= 1 for x in g.stunden):
+                fehler.append(f"{wo}: stunden braucht 24 Werte zwischen 0 und 1")
+            if not 0 <= g.gewicht <= PUNKTE_MAX:
+                fehler.append(f"{wo}: gewicht außerhalb 0-{PUNKTE_MAX}")
         return fehler
 
     def _validate_orte(self, frage_ids: set[str], hinweis_ids: set[str]) -> list[str]:
@@ -694,7 +1075,11 @@ class Regelwerk:
         for m in self.merkmale:
             if m.aktiv:
                 q |= {m.quelle} if m.quelle else set()
-                q |= {b.quelle for b in m.teile}
+                q |= {b.quelle for b in [*m.teile, *m.ohne]}
+        for z in self.zustaende:
+            if z.aktiv:
+                q |= {t.quelle for t in z.tore} | {b.quelle for b in z.beobachtungen if b.aktiv}
+        q |= {a.quelle for a in self.anker if a.aktiv}
         return {x for x in q if verweis(x)[0] == "entitaet"}
 
 

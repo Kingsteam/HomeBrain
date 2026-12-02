@@ -36,6 +36,7 @@ async def async_setup_entry(
             Rechenzeit(entry.entry_id, kern),
             RegelwerkVersion(entry.entry_id, kern),
             *(OrtSensor(hass, entry.entry_id, kern, o.id) for o in kern.aktive_ortsfragen),
+            *(ZustandSensor(hass, entry.entry_id, kern, z) for z in kern.zustaende),
         ]
     )
 
@@ -76,6 +77,41 @@ class OrtSensor(RestoreEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return self._kern.orte[self._id].attribute()
+
+
+class ZustandSensor(SensorEntity):
+    """Zustandsknoten: welcher der Werte gilt gerade? Sonst „unbekannt“."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_icon = "mdi:state-machine"
+    _unrecorded_attributes = frozenset({"kandidaten", "grund", "ursachen"})
+
+    def __init__(self, hass: HomeAssistant, entry_id: str, kern: HomeBrainKern, zustand_id: str) -> None:
+        self._kern = kern
+        self._id = zustand_id
+        knoten = kern.zustaende[zustand_id].knoten
+        self._attr_unique_id = f"{entry_id}_{zustand_id}"
+        self.entity_id = f"sensor.{DOMAIN}_{zustand_id}"
+        self._attr_name = knoten.name
+        self._attr_device_info = geraet_fuer_bereich(hass, entry_id, None)
+        self._attr_options = [*knoten.werte, ORT_UNBEKANNT]
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_FRAGE.format(self._id), self._neu))
+
+    @callback
+    def _neu(self) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> str:
+        return self._kern.zustaende[self._id].antwort
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self._kern.zustaende[self._id].attribute()
 
 
 class _Diagnose(SensorEntity):
