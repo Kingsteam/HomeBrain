@@ -57,6 +57,7 @@ function kanten(M) {
     (h.nur_wenn || []).forEach((b) => { const bd = b.bedingung || {}, nicht = (String(bd.wert) === 'off') !== (bd.art === 'zustand_nicht'); neu(b.quelle, 'k:' + h.frage, 'nurwenn', nicht ? 'nur wenn nicht' : 'nur wenn', { hid: h.id, aus: h.aktiv === false }); });
   });
   M.L('orthinweise').forEach((h) => neu(h.quelle, 'k:' + h.ortsfrage, 'orthinweis', `${pkt(h.punkte)} ${wertText(M, h.raum)}`, { hid: h.id, gruppe: h.gruppe, aus: h.aktiv === false }));
+  M.L('ortsfragen').forEach((o) => (o.ausschluss || []).forEach((a) => neu('schluss.' + a, 'k:' + o.id, 'ausschluss', 'ist schon dort')));
   M.L('ortsfragen').forEach((o) => (o.weg || []).forEach((b) => neu(b.quelle, 'k:' + o.id, 'weg', b.punkte === null || b.punkte === undefined ? 'weg' : pkt(b.punkte) + ' weg')));
   M.L('merkmale').forEach((m) => {
     if (m.art === 'uhrzeit') return;
@@ -201,7 +202,9 @@ function vNetz(D, U) {
   const teil = [];
   li.forEach((k) => {
     let von = k.von; k.weg = [];
-    for (let i = kn[k.von].stufe + 1; i < kn[k.nach].stufe; i++) { const d = { id: `d:${k.id}:${i}`, leer: true, h: 0, b: DB }; lagen[i].push(d); k.weg.push(d); teil.push({ von, nach: d.id }); von = d.id; }
+    k.text = k.typ === 'nurwenn' ? k.label + (k.n > 1 ? ` (${k.n} Kanten)` : '') : k.label || (k.typ === 'eingang' ? 'Eingang' : k.typ === 'tor' ? 'Tor' : '');
+    const letzte = kn[k.nach].stufe - 1;
+    for (let i = kn[k.von].stufe + 1; i < kn[k.nach].stufe; i++) { const d = { id: `d:${k.id}:${i}`, leer: true, h: 18, b: i === letzte && k.text ? Math.round(k.text.length * 5.7 + 14) : DB }; lagen[i].push(d); k.weg.push(d); teil.push({ von, nach: d.id }); von = d.id; }
     teil.push({ von, nach: k.nach });
   });
   const rang = {}, setze = () => lagen.forEach((l) => l.forEach((o, i) => (rang[o.id] = l.length > 1 ? i / (l.length - 1) : 0.5)));
@@ -221,7 +224,7 @@ function vNetz(D, U) {
   y0 = freiOben;
   for (let i = 0; i < frei.length; i += SP) { const reihe = frei.slice(i, i + SP), h = Math.max(...reihe.map((o) => o.h)); reihe.forEach((o, j) => { o.x = 8 + j * (B + AB); o.y = y0; }); y0 += h + 14; unten = y0 - 14; }
   liste.forEach((o) => { o.cx = o.x + B / 2; });
-  lagen.forEach((l) => l.forEach((o) => { if (o.leer) o.cx = o.x + DB / 2; }));
+  lagen.forEach((l) => l.forEach((o) => { if (o.leer) o.cx = o.x + o.b / 2; }));
   const HO = unten + 10;
   const w = U.wahl, an = new Set(), anK = new Set();
   if (w) {
@@ -232,6 +235,7 @@ function vNetz(D, U) {
   let pfade = '', pillen = '';
   liste.forEach((o) => {
     const ein = li.filter((k) => k.nach === o.id).sort((a, b) => kn[a.von].cx - kn[b.von].cx);
+    const kurz = ein.filter((k) => !k.weg.length);
     ein.forEach((k, i) => {
       const q = kn[k.von], aus = li.filter((x) => x.von === q.id).sort((a, b) => kn[a.nach].cx - kn[b.nach].cx), j = aus.indexOf(k);
       const x1 = q.x + (B * (j + 1)) / (aus.length + 1), y1 = q.y + q.h, x2 = o.x + (B * (i + 1)) / (ein.length + 1), y2 = o.y - 8;
@@ -239,14 +243,15 @@ function vNetz(D, U) {
       /* Weg: vom Knoten über die freien Plätze der Zwischenreihen zum Ziel, jeweils als weicher Bogen. */
       let d = `M${r1(x1)},${r1(y1)}`, ax = x1, ay = y1;
       const bogen = (bx, by) => { const c = Math.max(22, (by - ay) * 0.45); d += ` C${r1(ax)},${r1(ay + c)} ${r1(bx)},${r1(by - c)} ${r1(bx)},${r1(by)}`; return c; };
-      k.weg.forEach((z) => { const zx = z.x + DB / 2; bogen(zx, z.ry - 6); d += ` L${r1(zx)},${r1(z.ry + z.rh + 6)}`; ax = zx; ay = z.ry + z.rh + 6; });
+      k.weg.forEach((z) => { const zx = z.x + z.b / 2; bogen(zx, z.ry - 6); d += ` L${r1(zx)},${r1(z.ry + z.rh + 6)}`; ax = zx; ay = z.ry + z.rh + 6; });
       const lx = ax, ly = ay, c = bogen(x2, y2);
       pfade += `<path class="${kl}" style="stroke-width:${r1(dick)}" d="${d}"/><path class="${kl} spitze" d="M${r1(x2)},${r1(y2 + 8)} l-4.5,-9 h9 z"/>`;
-      const text = k.typ === 'nurwenn' ? k.label + (k.n > 1 ? ` (${k.n} Kanten)` : '') : k.label || (k.typ === 'eingang' ? 'Eingang' : k.typ === 'tor' ? 'Tor' : '');
+      const text = k.text;
       if (!text) return;
       /* Schild auf der Linie; bei mehreren Linien in denselben Knoten versetzt, damit sich die Schilder nicht decken. */
-      const t = (i + 1) / (ein.length + 1), u = 1 - t, bz = (a, b2, c2, d) => u * u * u * a + 3 * u * u * t * b2 + 3 * u * t * t * c2 + t * t * t * d;
-      const bw = Math.round(text.length * 5.7 + 14), mx = bz(lx, lx, x2, x2), my = bz(ly, ly + c, y2 - c, y2), x = mx - bw / 2;
+      const t = (kurz.indexOf(k) + 1) / (kurz.length + 1), u = 1 - t, bz = (a, b2, c2, d) => u * u * u * a + 3 * u * u * t * b2 + 3 * u * t * t * c2 + t * t * t * d;
+      /* Lange Linien tragen ihr Schild am freien Platz der Zwischenreihe, kurze auf dem Bogen. */
+      const zw = k.weg[k.weg.length - 1], bw = Math.round(text.length * 5.7 + 14), mx = zw ? zw.x + zw.b / 2 : bz(lx, lx, x2, x2), my = zw ? zw.ry + zw.rh / 2 : bz(ly, ly + c, y2 - c, y2), x = mx - bw / 2;
       const klick = k.hid ? `data-a="wahl" data-typ="kante" data-id="${esc(k.hid)}"` : `data-a="wahl" data-typ="${o.typ}" data-id="${esc(o.wid)}"`;
       pillen += `<g class="pille pille-${k.typ}${k.gruppe ? ' gr' : ''}${anK.has(k.id) ? ' an' : ''}${w && w.typ === 'kante' && w.id === k.hid ? ' sel' : ''}${k.aus ? ' aus' : ''}" ${klick} tabindex="0" role="button" aria-label="Verbindung ${esc(q.name)} nach ${esc(o.name)}, ${esc(text)}"><title>${esc(q.name)} → ${esc(o.name)}${k.gruppe ? ', Gruppe ' + esc(k.gruppe) : ''}${k.aus ? ', abgeschaltet' : ''}</title><rect x="${r1(x)}" y="${r1(my - 8)}" width="${bw}" height="16" rx="8"/><text x="${r1(mx)}" y="${r1(my + 3.6)}" text-anchor="middle">${esc(text)}</text></g>`;
     });
@@ -259,7 +264,7 @@ function vNetz(D, U) {
   const sensoren = liste.reduce((s, o) => s + o.punkte.length, 0);
   const freiKopf = frei.length ? `<span class="spalte-kopf" style="left:8px;top:${freiOben - 22}px">${netz.length ? 'Stehen noch für sich (mit keinem anderen Knoten verknüpft)' : 'Noch ist kein Knoten mit einem anderen verknüpft'}</span>` : '';
   return `<div class="netz-layout"><section class="karte"><header><h2>Schlussnetz</h2><small>${liste.length} Knoten, ${li.length} Verbindungen, ${sensoren} Sensoren</small></header>
-    <div class="karte-in"><div class="legende"><span>Linie: Ein Knoten baut auf einem anderen auf. Schild anklicken: Gewicht ändern</span><span><i class="lg-nw"></i>gestrichelt: zählt nur, wenn der Knoten davor zutrifft</span><span><b class="sp sp-pos"></b>Sensor spricht gerade dafür</span><span><b class="sp sp-neg"></b>dagegen</span><span><b class="sp sp-null"></b>gibt gerade nichts</span><span><b class="sp sp-ruht"></b>ruht</span><span><b class="sp sp-unb"></b>weiß nicht</span></div>
+    <div class="karte-in"><div class="legende"><span>Linie: Ein Knoten baut auf einem anderen auf (blau stützt, orange spricht dagegen). Schild anklicken: Gewicht ändern</span><span><i class="lg-nw"></i>gestrichelt: zählt nur, wenn der Knoten davor zutrifft</span><span><b class="sp sp-pos"></b>Sensor spricht gerade dafür</span><span><b class="sp sp-neg"></b>dagegen</span><span><b class="sp sp-null"></b>gibt gerade nichts</span><span><b class="sp sp-ruht"></b>ruht</span><span><b class="sp sp-unb"></b>weiß nicht</span></div>
     <div class="rollen" id="netz-rahmen"><div class="netz${w ? ' hat-wahl' : ''}" style="width:${r1(BR)}px;height:${r1(HO)}px">
       <svg class="netz-svg" width="${r1(BR)}" height="${r1(HO)}" role="group" aria-label="Verbindungen des Schlussnetzes">${pfade}${pillen}</svg>
       ${freiKopf}${knoten}
