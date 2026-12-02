@@ -2,6 +2,22 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.8.1] - 2026-12-02
+### Neu: KI-Dialog als Gespräch, Messgrößen vorschlagen, bessere Angaben für die KI
+- **Die KI erfährt, was ein Sensor ist.** Bisher bekam sie je Quelle nur Art und Raum und konnte zum Beispiel die Zonen eines Radars nicht unterscheiden. Jetzt steht im Katalog eine **Bezeichnung aus harmlosen Wörtern** („zone sofa“, „tür“, „bett“), gebildet aus Name und Kennung (`woerter.py`). Grundsatz wie bisher: Hinaus geht nur, was als harmlos bekannt ist. Räume und Personen werden zu Schlüsseln (r01, p01), alles Unbekannte fällt weg. Dazu kommen die Herkunft (`plattform`) und der Zustand im Augenblick.
+- **Eigene erlaubte Wörter:** Was aus den Namen nicht hinausgeht, zeigt das Panel je Sensor („bleibt im Haus“). Harmlose Wörter, die der KI helfen (etwa der Name einer Zone), kann der Bewohner zusätzlich erlauben (`homebrain/ki/woerter`).
+- **Mehr Quellen im Katalog:** auch Licht, Schalter, Lüfter, Heizung, Sauger, Sprach-Boxen (`assist_satellite`), Sonne, Zonen, Zeitgeber, Zeitpläne, Kalender, Zahlen und Auswahlfelder. Gelesen wird nur der Zustand, geschaltet wird weiter nichts. Diagnose- und Einstell-Entitäten sowie Verstecktes bleiben weg; die eigenen Ausgaben von HomeBrain auch (dafür gibt es `schluss.<id>`). Der Katalog geht als knappe Tabelle hinaus, nach Raum geordnet.
+- **Messgröße im Dialog vorschlagen:** „Messgröße dazunehmen“ sucht einen Sensor nach Name oder Entität und hängt ihn an die Nachricht. Die KI bekommt dazu, was die Quelle in den letzten Tagen getan hat (bei Messwerten die Spanne, bei Zuständen die Zeitanteile) und, wenn es Prüfpunkte gibt, wie gut sie zur Wahrheit passte. Sie baut die Quelle ein oder sagt, warum nicht.
+- **Dialog als durchgehendes Gespräch:** ein Verlauf von oben nach unten, das Eingabefeld darunter. Nach jedem Vorschlag kann man weiterreden; die nächste Runde baut auf dem Entwurf auf (`basis`), statt von vorn zu beginnen. Fehler eines Vorschlags gehen mit ins Gespräch („KI um Korrektur bitten“). Nachrechnen und Übernehmen stehen direkt am Vorschlag. Dienstwahl und „Was geht an die KI?“ sind eingeklappt darunter.
+- Antworten der KI zeigen statt der Schlüssel die Namen, die der Bewohner kennt.
+### Geändert
+- Der Reiter heißt „KI-Dialog“ (vorher „Neues Netz (KI)“).
+- Im Text des Bewohners wird eine Kennung aus einem gewöhnlichen Wort („nachts“) nicht mehr durch einen Schlüssel ersetzt.
+- `ki/anfrage` und `ki/senden` nehmen `vorschlaege` (auch je Gesprächsrunde) und `basis`; die Legende nennt je Sensor `bezeichnung` und `weggelassen`.
+### Hinweis
+- Getestet mit simulierten Geräten und einem nachgestellten KI-Dienst, nicht mit einem echten Anbieter und nicht im echten Haus.
+- Die Wortliste ist begrenzt. Fehlt die Beschreibung eines Sensors, zeigt die Legende das an; dann hilft ein erlaubtes Wort oder ein Satz im Gespräch.
+
 ## [0.8.0] - 2026-12-02
 ### Neu: KI-Dienst wählbar, Auffälliges, Nachfragen
 - **KI-Dienst je Anfrage wählbar:** der in Home Assistant eingerichtete Dienst (AI Task, auch ein bestimmter davon) oder ein **eigener Dienst**. Eigene Dienste trägt man im Panel ein (Reiter „Neues Netz (KI)“): Art „Anthropic (Claude)“ oder „OpenAI-kompatibel“ (auch lokale Dienste), Modell, Adresse, Token. Das Token bleibt im Speicher von Home Assistant (`.storage`) und wird nie an die Oberfläche zurückgegeben. Auch ein eigener Dienst bekommt nur die umgeschlüsselte Anfrage. Kein zusätzliches Python-Paket (`ki_dienst.py`).

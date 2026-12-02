@@ -189,7 +189,7 @@ async def test_eigener_dienst_ueber_websocket(hass, setup, hass_ws_client, monke
         return await client.receive_json()
 
     r = await ruf(type="homebrain/ki/dienste")
-    assert r["result"] == {"ha": [], "ha_verfuegbar": False, "eigene": [], "standard": "ha"}
+    assert r["result"] == {"ha": [], "ha_verfuegbar": False, "eigene": [], "standard": "ha", "woerter": []}
     r = await ruf(
         type="homebrain/ki/dienst_speichern", kennung="mein", art="anthropic", modell="m", token=GEHEIM
     )
@@ -212,7 +212,7 @@ async def test_eigener_dienst_ueber_websocket(hass, setup, hass_ws_client, monke
     r = await ruf(type="homebrain/ki/senden", ziel="Schläft jemand?", dienst="ha")
     assert r["error"]["code"] == "ki_fehler"
     r = await ruf(type="homebrain/ki/dienst_waehlen", loeschen="mein")
-    assert r["result"] == {"ha": [], "ha_verfuegbar": False, "eigene": [], "standard": "ha"}
+    assert r["result"] == {"ha": [], "ha_verfuegbar": False, "eigene": [], "standard": "ha", "woerter": []}
 
 
 async def test_auffaellig_melden_und_einmal_nachfragen(hass, setup, hass_ws_client, monkeypatch):

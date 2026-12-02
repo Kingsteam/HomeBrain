@@ -57,3 +57,14 @@ Gerät „HomeBrain Diagnose“: längste Rechenzeit der letzten 5 Minuten, Vers
 Feste Kennungen: je Frage `binary_sensor.homebrain_<kennung der frage>`, je Ortsfrage `sensor.homebrain_<kennung>`, dazu `sensor.homebrain_rechenzeit` und `sensor.homebrain_regelwerk_version`.
 
 *Bildschirmfotos folgen mit der Oberfläche. Stand 0.3.0: nur mit simulierten Geräten getestet.*
+
+## KI-Dialog: Netz mit einer KI verbessern (ab 0.8.1)
+Panel „HomeBrain“, Reiter „KI-Dialog“.
+1. Unten schreiben, was HomeBrain wissen oder besser können soll, und „Senden“. Die Knöpfe „… verbessern“ füllen den Anfang für eine bestehende Antwort aus.
+2. Die KI fragt nach oder schlägt Änderungen vor. Darunter einfach weiterschreiben: Die KI ändert ihren Vorschlag, bis er passt.
+3. **Messgröße dazunehmen:** Wenn ein bestimmter Sensor helfen würde, den Knopf drücken, nach Name oder Entität suchen, antippen. Der Sensor hängt dann an der Nachricht. Am besten dazuschreiben, wofür er gut ist („Wenn die Zone am Sofa belegt ist, sitzt jemand“).
+4. „Nachrechnen“ zeigt, was der Vorschlag an den letzten sieben Tagen geändert hätte. „Übernehmen“ speichert ihn. Rücknahme unter „Verlauf“.
+
+Die KI bekommt keine Namen. Zu jedem Sensor erfährt sie Art, Raum (als Schlüssel) und eine Beschreibung aus harmlosen Wörtern wie „Zone“, „Sofa“, „Tür“. Unter „Was geht an die KI?“ steht der genaue Text und je Sensor, was die KI sieht und was im Haus bleibt. Fehlt dort ein harmloses Wort (zum Beispiel der Name einer Zone), kann man es im Feld darunter erlauben. Keine Namen von Personen eintragen.
+
+Unter „Einstellungen“ wählt man den KI-Dienst und ob das bestehende Netz und ein Datenauszug mitgehen. Ohne KI-Dienst: Anfrage kopieren, einer KI geben, Antwort einfügen.

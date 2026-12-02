@@ -25,6 +25,27 @@ KATALOG_DOMAENEN: tuple[str, ...] = (
     "cover",
     "media_player",
     "alarm_control_panel",
+    # ab 0.8.1: auch was geschaltet wird, sagt etwas über das Haus (gelesen wird nur der Zustand)
+    "light",
+    "switch",
+    "fan",
+    "climate",
+    "vacuum",
+    "assist_satellite",
+    "sun",
+    "zone",
+    "timer",
+    "schedule",
+    "calendar",
+    "number",
+    "input_number",
+    "select",
+    "valve",
+    "humidifier",
+    "remote",
+    "lawn_mower",
+    "water_heater",
+    "weather",
 )
 # Attribute, die für Regeln nützlich sind (z. B. Zahl der Figuren im Raum)
 NUETZLICHE_ATTRIBUTE: tuple[str, ...] = (
@@ -33,6 +54,13 @@ NUETZLICHE_ATTRIBUTE: tuple[str, ...] = (
     "unit_of_measurement",
     "von_id",
     "nach_id",
+    "brightness",
+    "current_temperature",
+    "temperature",
+    "hvac_action",
+    "current_position",
+    "media_content_type",
+    "battery_level",
 )
 MAX_KATALOG: int = 2000
 _PLATZHALTER = re.compile(r"^q\d{3,4}$")
@@ -51,6 +79,8 @@ class Quelle:
     zustaende: list[str] = field(default_factory=list)  # bekannte Zustände (Auswahl)
     attribute: list[str] = field(default_factory=list)
     im_regelwerk: bool = False
+    plattform: str | None = None  # Integration, von der die Entität kommt
+    zustand: str | None = None  # Zustand im Augenblick
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -63,17 +93,26 @@ class Quelle:
             "zustaende": self.zustaende,
             "attribute": self.attribute,
             "im_regelwerk": self.im_regelwerk,
+            "plattform": self.plattform,
+            "zustand": self.zustand,
         }
 
 
 def baue_katalog(
     eintraege: list[dict[str, Any]], im_regelwerk: set[str], domaenen: tuple[str, ...] = KATALOG_DOMAENEN
 ) -> list[Quelle]:
-    """Aus einfachen Einträgen (entity_id, name, bereich, state, attributes) den Katalog bauen."""
+    """Aus einfachen Einträgen (entity_id, name, bereich, zustand, plattform, attributes) den Katalog bauen.
+
+    Einträge mit „nebensache“ (Diagnose- und Einstell-Entitäten, Verstecktes) bleiben weg, außer
+    das Regelwerk nutzt sie schon. Was das Regelwerk nutzt, steht vorn und fällt nie der Obergrenze
+    zum Opfer.
+    """
     katalog: list[Quelle] = []
-    for e in sorted(eintraege, key=lambda x: x["entity_id"]):
+    for e in sorted(eintraege, key=lambda x: (x["entity_id"] not in im_regelwerk, x["entity_id"])):
         domaene = e["entity_id"].split(".", 1)[0]
         if domaene not in domaenen:
+            continue
+        if e.get("nebensache") and e["entity_id"] not in im_regelwerk:
             continue
         attrs: dict[str, Any] = e.get("attributes") or {}
         zustaende = [str(z) for z in attrs.get("options", [])][:20] if "options" in attrs else []
@@ -90,6 +129,8 @@ def baue_katalog(
                 zustaende=zustaende,
                 attribute=[a for a in NUETZLICHE_ATTRIBUTE if a in attrs and a not in ("device_class",)],
                 im_regelwerk=e["entity_id"] in im_regelwerk,
+                plattform=e.get("plattform"),
+                zustand=e.get("zustand"),
             )
         )
         if len(katalog) >= MAX_KATALOG:

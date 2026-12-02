@@ -16,13 +16,25 @@ from . import aenderungen as ae
 from .anonym import Schluessel
 from .regelwerk import Regelwerk
 
-ANLEITUNG = """Du hilfst, ein Schlussnetz für ein Smart Home zu bauen. Das Netz beantwortet Fragen über
-das Haus (z. B. „Ist jemand in Raum r01?“) aus Sensoren. Es schaltet nichts.
+ANLEITUNG = """Du hilfst, ein Schlussnetz für ein Smart Home zu bauen und zu verbessern. Das Netz
+beantwortet Fragen über das Haus (z. B. „Ist jemand in Raum r01?“) aus Sensoren. Es schaltet nichts.
 
-Alle Namen sind durch technische Schlüssel ersetzt: q001 = Sensor, r01 = Raum, f01 = Frage,
-o01 = Ortsfrage, z01 = Zustandsknoten, m01 = Merkmal, h01 = Kante, s01 = sonstiger Text.
+Alle Namen sind durch technische Schlüssel ersetzt: q001 = Sensor oder Gerät, r01 = Raum, p01 = Person,
+f01 = Frage, o01 = Ortsfrage, z01 = Zustandsknoten, m01 = Merkmal, h01 = Kante, s01 = sonstiger Text.
 Verwende für Bestehendes genau diese Schlüssel. Frage nie nach echten Namen. Neue Kennungen
 erfindest du selbst (klein, a-z, 0-9, _), ohne Personennamen.
+
+Der Sensorkatalog ist eine Tabelle, eine Zeile je Quelle, Spalten mit „|“ getrennt:
+- bezeichnung: was die Quelle ist, in harmlosen Wörtern (z. B. „zone sofa“, „tür“, „bett“). Das ist
+  dein wichtigster Hinweis, wofür sie taugt. Ist sie leer, weißt du nur Art und Raum: Dann frage den
+  Bewohner, statt zu raten.
+- plattform: von welcher Integration die Quelle kommt. Mehrere Quellen derselben Plattform im
+  selben Raum sind oft Zonen oder Teile eines Geräts (z. B. Zonen eines Radars: Sofa, Tisch, Bett).
+- aktuell: Zustand im Augenblick. zustaende: mögliche Zustände, wenn bekannt.
+- attribute: Werte neben dem Zustand, die eine Bedingung mit „attribut“ prüfen kann.
+- im_netz: „ja“, wenn das Netz die Quelle schon nutzt.
+Auch Lampen, Schalter, Heizung, Medien und Sprach-Boxen stehen im Katalog: Ihr Zustand sagt oft
+etwas über Menschen (Licht an, Fernseher spielt, Box hört zu). Gelesen wird nur, nie geschaltet.
 
 Bausteine (Format siehe Schema):
 - merkmale: Zwischensignale. Arten: bedingung (mit nachwirkung_s), mindestens (k von n in
@@ -50,6 +62,21 @@ So wählst du Messpunkte:
    schwächer gewichten. Kanten mit Urteil „schadet“ oder „stumm“ entfernen oder umbauen.
 6. Kandidaten aus dem Datenauszug nur vorschlagen, wenn sie auch fachlich Sinn ergeben.
 7. Keine Kreise. Lieber wenige klare Knoten als viele.
+8. Nimm nur Quellen aus dem Katalog. Suche zuerst im Raum, um den es geht, und lies die
+   bezeichnung: Eine Zone am Sofa sagt mehr über „sitzt jemand“ als die Anwesenheit im ganzen Raum.
+
+Messpunkte, die der Bewohner vorschlägt (Abschnitt „Vom Bewohner vorgeschlagene Messpunkte“):
+Er kennt sein Haus. Baue jede vorgeschlagene Quelle als Kante, Merkmal oder Beobachtung in den
+Knoten ein, den er meint. Die Statistik dort zeigt, was die Quelle in den letzten Tagen getan hat:
+Bei einem Messwert wählst du die Grenze aus der Spanne (min, p10, median, p90, max) und setzt eine
+unschaerfe; bei Zuständen nimmst du den Zustand, der zur Aussage passt. „trennt“ zeigt, falls
+vorhanden, wie gut die Quelle an sicheren Momenten zur Wahrheit passte. Ist unklar, welcher Knoten
+gemeint ist oder welcher Zustand etwas bedeutet, stelle eine rueckfrage. Hältst du die Quelle für
+ungeeignet, baue sie nicht ein und sage in der erklaerung ehrlich, warum.
+
+Das Gespräch geht über mehrere Runden. Steht über dem Netz „Entwurf“, dann ist das dein letzter
+Vorschlag, noch nicht übernommen: Ändere ihn weiter (aendern, entfernen, hinzufuegen), statt alles
+neu anzulegen. Meldet das Gespräch Fehler zu deinem Vorschlag, behebe genau diese.
 
 Antworte NUR mit einem JSON-Objekt:
 {"rueckfrage": "eine Frage an den Bewohner oder null",
@@ -60,6 +87,29 @@ Antworte NUR mit einem JSON-Objekt:
  "entfernen": [{"art": "hinweis", "id": "…"}],
  "messpunkte_fehlen": ["welcher Sensor fehlt und wofür"]}
 Ist noch etwas unklar, stelle eine rueckfrage und lasse die Listen leer."""
+
+KATALOG_SPALTEN = (
+    "quelle", "bereich", "domaene", "geraeteklasse", "plattform", "bezeichnung", "einheit", "aktuell",
+    "zustaende", "attribute", "im_netz",
+)  # fmt: skip
+
+
+def katalog_tabelle(katalog: list[dict[str, Any]]) -> str:
+    """Der umgeschlüsselte Katalog als knappe Tabelle: nach Raum geordnet, eine Zeile je Quelle."""
+
+    def zelle(q: dict[str, Any], spalte: str) -> str:
+        if spalte == "im_netz":
+            return "ja" if q.get("im_regelwerk") else ""
+        wert = q.get(spalte)
+        if isinstance(wert, list):
+            return "" if wert == ["on", "off"] else ",".join(str(x) for x in wert)
+        return "" if wert is None else str(wert).replace("|", "/")
+
+    geordnet = sorted(katalog, key=lambda q: (q.get("bereich") or "~", q.get("domaene") or "", q["quelle"]))
+    return "\n".join(
+        ["|".join(KATALOG_SPALTEN), *("|".join(zelle(q, sp) for sp in KATALOG_SPALTEN) for q in geordnet)]
+    )
+
 
 _LISTEN = {v: k for k, v in ae.ARTEN.items()}  # Liste im Regelwerk → Art
 # Reihenfolge beim Hinzufügen: erst, worauf andere zeigen
@@ -76,6 +126,9 @@ def baue_anfrage(
     schema: dict[str, Any],
     netz: dict[str, Any] | None = None,
     auszug: dict[str, Any] | None = None,
+    *,
+    vorschlaege: list[dict[str, Any]] | None = None,
+    ist_entwurf: bool = False,
 ) -> str:
     """Der ganze Text für die KI. Alle Teile sind schon umgeschlüsselt."""
 
@@ -89,9 +142,16 @@ def baue_anfrage(
             for d in dialog
         ]
         teile.append("## Bisheriges Gespräch\n" + "\n".join(zeilen))
-    teile.append("## Sensorkatalog\n" + knapp(katalog))
+    if vorschlaege:
+        teile.append("## Vom Bewohner vorgeschlagene Messpunkte\n" + "\n".join(knapp(v) for v in vorschlaege))
+    teile.append("## Sensorkatalog\n" + katalog_tabelle(katalog))
     if netz is not None:
-        teile.append("## Bestehendes Netz\n" + knapp(netz))
+        titel = (
+            "## Entwurf (dein letzter Vorschlag, noch nicht übernommen)"
+            if ist_entwurf
+            else "## Bestehendes Netz"
+        )
+        teile.append(titel + "\n" + knapp(netz))
     if auszug is not None:
         teile.append(
             "## Datenauszug (Prüfpunkte ohne Datum, Kennzahlen, Sensor-Gesundheit, Bewertung der Kanten, "

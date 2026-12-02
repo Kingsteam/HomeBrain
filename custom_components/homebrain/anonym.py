@@ -16,6 +16,7 @@ from typing import Any
 from . import regelwerk as rw
 from .const import BEDINGUNGEN, DOMAIN, MERKMAL_ARTEN, ORT_ARTEN, ORT_GEWICHTE, TAGTYPEN
 from .katalog import KATALOG_DOMAENEN, NUETZLICHE_ATTRIBUTE, Quelle
+from .woerter import bezeichnung
 
 # Zustände und feste Wörter des Formats, die nichts über Personen sagen
 HARMLOS: frozenset[str] = frozenset(
@@ -23,7 +24,15 @@ HARMLOS: frozenset[str] = frozenset(
         "on", "off", "home", "not_home", "open", "closed", "opening", "closing", "locked", "unlocked",
         "unavailable", "unknown", "idle", "playing", "paused", "standby", "detected", "clear",
         "above_horizon", "below_horizon", "true", "false", "weg", "unbekannt", "von hand", "ki", "gelernt",
-        "meldung", "besser", "schlechter", "gleich", "ruhiger", "unruhiger",
+        "meldung", "besser", "schlechter", "gleich", "ruhiger", "unruhiger", "zahl", "zustand",
+        # Zustände von Geräten, die etwas tun (Sprach-Box, Heizung, Sauger, Alarmanlage, Wetter …)
+        "listening", "responding", "processing", "heat", "cool", "heat_cool", "auto", "dry", "fan_only",
+        "heating", "cooling", "drying", "cleaning", "docked", "returning", "error", "buffering", "active",
+        "armed_home", "armed_away", "armed_night", "armed_vacation", "armed_custom_bypass", "disarmed",
+        "arming", "pending", "triggered", "charging", "discharging", "not_charging", "full", "mowing",
+        "eco", "comfort", "boost", "sleep", "away", "none", "low", "medium", "high", "ok", "problem",
+        "normal", "jammed", "locking", "unlocking", "connected", "disconnected", "sunny", "cloudy",
+        "partlycloudy", "rainy", "snowy", "fog", "windy", "pouring", "lightning", "clear-night",
         *BEDINGUNGEN, *MERKMAL_ARTEN, *ORT_ARTEN, *TAGTYPEN, *NUETZLICHE_ATTRIBUTE,
     }
 )  # fmt: skip
@@ -42,7 +51,8 @@ FELDNAMEN: frozenset[str] = frozenset(
         "pruefpunkte", "treffer_anteil", "verzug_s", "verfuegbar", "alter_s", "widerspruch", "kante", "n",
         "falsch", "still", "anteil", "urteil", "treffer_mit", "treffer_ohne", "wechsel_mit", "wechsel_ohne",
         "zustand", "trifft_bei_wahr", "trifft_sonst", "vorschlag_punkte", "kennzahlen", "gesundheit",
-        "bewertung", "ablation", "kandidaten", "tage", "on", "off",
+        "bewertung", "ablation", "kandidaten", "tage", "on", "off", "aktuell", "bezeichnung", "plattform",
+        "statistik", "trennt", "min", "max", "median", "p10", "p90", "meldungen",
     }
 )  # fmt: skip
 # Freitext, der nie hinausgeht (wird geleert)
@@ -50,6 +60,7 @@ FREITEXT: frozenset[str] = frozenset({"name", "beschreibung", "grund", "geaender
 _ENTITAET = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 _ZAHL_ZEIT = re.compile(r"^-?\d+([.,:]\d+)*$")
 _SCHLUESSEL = re.compile(r"\b(q\d{3,4}|[a-z]\d{2,3})\b")
+_PLATTFORM = re.compile(r"^[a-z0-9_]{2,40}$")
 _EIGENE = (f"binary_sensor.{DOMAIN}_", f"sensor.{DOMAIN}_")
 
 
@@ -182,22 +193,47 @@ def regelwerk_anonym(s: Schluessel, daten: dict[str, Any]) -> dict[str, Any]:
     return s.wandle(daten)
 
 
-def katalog_anonym(s: Schluessel, katalog: list[Quelle]) -> list[dict[str, Any]]:
-    """Katalog für die KI: Quelle und Bereich als Schlüssel, kein Name."""
+def katalog_anonym(
+    s: Schluessel,
+    katalog: list[Quelle],
+    namen: dict[str, str] | None = None,
+    erlaubt: Any = (),
+    weggelassen: dict[str, list[str]] | None = None,
+) -> list[dict[str, Any]]:
+    """Katalog für die KI: Quelle und Bereich als Schlüssel, statt des Namens nur harmlose Wörter.
+
+    `namen`: bekannte Räume und Personen → Schlüssel. `erlaubt`: Wörter, die der Bewohner
+    zusätzlich freigegeben hat. `weggelassen` (falls übergeben) sammelt je Quelle die Wörter,
+    die nicht hinausgehen: nur für die eigene Oberfläche.
+    """
     aus = []
     for q in katalog:
         if q.domaene not in KATALOG_DOMAENEN:
             continue
+        if q.entity_id.startswith(_EIGENE) and not q.im_regelwerk:
+            continue  # eigene Ausgaben: Dafür gibt es „schluss.<id>“, sonst entstehen versteckte Kreise
+        bereich = s.gib(q.bereich, "r") if q.bereich else None
+        worte, weg = bezeichnung([q.name, q.entity_id.split(".", 1)[1]], namen or {}, erlaubt)
+        worte = " ".join(w for w in worte.split() if w != bereich)
+        if weggelassen is not None:
+            weggelassen[q.entity_id] = weg
+        z = q.zustand
+        zeigbar = z is not None and (z.lower() in HARMLOS or _ZAHL_ZEIT.match(z) or z in s.hin)
         aus.append(
             {
                 "quelle": s.gib(q.entity_id, "q"),
-                "bereich": s.gib(q.bereich, "r") if q.bereich else None,
+                "bereich": bereich,
                 "domaene": q.domaene,
                 "geraeteklasse": q.geraeteklasse,
                 "einheit": q.einheit,
                 "zustaende": [s.text(z) for z in q.zustaende],
                 "attribute": [a for a in q.attribute if a in NUETZLICHE_ATTRIBUTE],
                 "im_regelwerk": q.im_regelwerk,
+                "plattform": q.plattform
+                if q.plattform and q.plattform != q.domaene and _PLATTFORM.match(q.plattform)
+                else None,
+                "bezeichnung": worte,
+                "aktuell": s.text(z) if zeigbar else None,
             }
         )
     return aus

@@ -340,8 +340,11 @@ def katalog_von(hass: HomeAssistant, im_regelwerk: set[str]) -> list[Quelle]:
     ent_reg, dev_reg, area_reg = er.async_get(hass), dr.async_get(hass), ar.async_get(hass)
     eintraege: list[dict[str, Any]] = []
     for st in hass.states.async_all():
-        bereich = None
+        bereich = plattform = None
+        nebensache = False
         if (eintrag := ent_reg.async_get(st.entity_id)) is not None:
+            plattform = eintrag.platform
+            nebensache = eintrag.entity_category is not None or eintrag.hidden_by is not None
             area_id = eintrag.area_id
             if area_id is None and eintrag.device_id and (dev := dev_reg.async_get(eintrag.device_id)):
                 area_id = dev.area_id
@@ -352,6 +355,9 @@ def katalog_von(hass: HomeAssistant, im_regelwerk: set[str]) -> list[Quelle]:
                 "entity_id": st.entity_id,
                 "name": st.name,
                 "bereich": bereich,
+                "zustand": st.state,
+                "plattform": plattform,
+                "nebensache": nebensache,
                 "attributes": dict(st.attributes),
             }
         )

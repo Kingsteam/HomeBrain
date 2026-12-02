@@ -190,7 +190,7 @@ def _eintraege() -> list[dict]:
             "attributes": {"personen": 2},
         },
         {"entity_id": "device_tracker.telefon_x", "name": "Telefon von X", "bereich": None, "attributes": {}},
-        {"entity_id": "light.lampe", "name": "Lampe", "bereich": "raum_a", "attributes": {}},
+        {"entity_id": "script.ablauf", "name": "Ablauf", "bereich": "raum_a", "attributes": {}},
         {
             "entity_id": "sensor.temp_a",
             "name": "Temperatur",
@@ -203,7 +203,7 @@ def _eintraege() -> list[dict]:
 def test_katalog_nur_lesbare_quellen():
     k = baue_katalog(_eintraege(), {"binary_sensor.radar_a"})
     ids = [q.entity_id for q in k]
-    assert "light.lampe" not in ids  # schaltbar, keine Quelle
+    assert "script.ablauf" not in ids  # nichts zum Ablesen, keine Quelle
     radar = next(q for q in k if q.entity_id == "binary_sensor.radar_a")
     assert radar.im_regelwerk and "personen" in radar.attribute and radar.zustaende == ["on", "off"]
 

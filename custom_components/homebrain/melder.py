@@ -103,7 +103,7 @@ class Melder:
             return
         text = (
             f"{ARTEN.get(ep.art, ep.art)}: **{ep.name}**. {ep.text}.\n\n"
-            "Im Panel HomeBrain steht mehr dazu. Unter „Neues Netz (KI)“ kann die KI das Netz ansehen und "
+            "Im Panel HomeBrain steht mehr dazu. Unter „KI-Dialog“ kann die KI das Netz ansehen und "
             "einen Verbesserungsvorschlag machen."
         )
         await self.hass.services.async_call(

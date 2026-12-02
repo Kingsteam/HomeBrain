@@ -18,12 +18,13 @@ from custom_components.homebrain.anonym import (
     pruefpunkte_anonym,
     regelwerk_anonym,
 )
-from custom_components.homebrain.bewertung import ablation, bewerte_kanten, kandidaten
+from custom_components.homebrain.bewertung import ablation, bewerte_kanten, kandidaten, quellen_statistik
 from custom_components.homebrain.katalog import baue_katalog
-from custom_components.homebrain.ki import baue_anfrage, baue_entwurf, lies_antwort
+from custom_components.homebrain.ki import baue_anfrage, baue_entwurf, katalog_tabelle, lies_antwort
 from custom_components.homebrain.nachrechner import Meldung
 from custom_components.homebrain.regelwerk import Regelwerk
 from custom_components.homebrain.schema import regelwerk_schema
+from custom_components.homebrain.woerter import bezeichnung, pruefe_woerter
 
 from .test_schlussnetz import T0, anker_regelwerk, radar_regelwerk, s
 
@@ -177,8 +178,11 @@ def test_katalog_und_pruefpunkte_anonym():
         "zustaende": ["on", "off"],
         "attribute": [],
         "im_regelwerk": False,
+        "plattform": None,
+        "bezeichnung": "radar",
+        "aktuell": None,
     }
-    assert anonym[1]["zustaende"] == ["s01", "off"]
+    assert anonym[1]["zustaende"] == ["s01", "off"] and anonym[1]["bezeichnung"] == "modus"
     punkte = [
         {
             "zeit": "2026-01-05T22:15:00+00:00",
@@ -210,6 +214,83 @@ def test_freitext_des_nutzers_wird_bereinigt():
     text = bereinige_text(s_, "Ich will wissen, ob Erika im Kinderzimmer schläft und wo waldi ist.", namen)
     assert text == "Ich will wissen, ob p01 im r01 schläft und wo p02 ist."
     assert bereinige_text(s_, "Erikas Zimmer", namen) == "Erikas Zimmer"  # nur ganze Wörter
+
+
+# --- Bezeichnung der Quellen (ab 0.8.1) -----------------------------------------
+
+
+def test_bezeichnung_nur_harmlose_woerter():
+    namen = {
+        "Kinderzimmer von Erika": "r01",
+        "Kinderzimmer": "r01",
+        "Erika Mustermann": "p01",
+        "Erika": "p01",
+    }
+    # Zone eines Radars: Was sie ist, bleibt; Raum und Person werden zu Schlüsseln
+    text, weg = bezeichnung(["Sofa Zone Kinderzimmer", "radar_kinderzimmer_sofa_belegt"], namen)
+    assert text == "sofa zone r01 radar belegt" and weg == []
+    text, weg = bezeichnung(["Erikas Bettrand rechts", "kinderzimmer_von_erika_bettrand_rechts"], namen)
+    assert text == "p01 bettrand rechts r01" and weg == []
+    # Unbekanntes (Haustier, Hersteller, Seriennummer) fällt weg und wird nur im Haus gezeigt
+    text, weg = bezeichnung(["Waldi Körbchen", "ua_g3_pro_eb35_waldi_korb"], namen)
+    assert text == "körbchen korb" and "waldi" in weg and "eb35" in weg
+    for geheim in GEHEIM:
+        assert geheim.lower() not in text
+    # zusammengesetzte Wörter, Umlaute in Kennungen, eigene erlaubte Wörter
+    assert bezeichnung(["Terrassentürkontakt", "kuechenfenster_kontakt"], {"Küche": "r02"})[0] == (
+        "terrassentür kontakt r02 fenster"
+    )
+    assert (
+        bezeichnung(["Leseecke"], {})[0] == ""
+        and bezeichnung(["Leseecke"], {}, ["leseecke"])[0] == "leseecke"
+    )
+    assert pruefe_woerter(["Leseecke, Hochbett", "zone9", "x", "leseecke"]) == ["leseecke", "hochbett"]
+
+
+def test_katalog_ohne_nebensachen_mit_geraeten():
+    eintraege = [
+        {"entity_id": "sensor.akku_a", "name": "Akku", "bereich": None, "nebensache": True, "attributes": {}},
+        {"entity_id": "sensor.akku_b", "name": "Akku", "bereich": None, "nebensache": True, "attributes": {}},
+        {"entity_id": "light.lampe", "name": "Lampe", "bereich": "a", "zustand": "on", "attributes": {}},
+        {
+            "entity_id": "assist_satellite.box",
+            "name": "Box",
+            "bereich": "a",
+            "zustand": "listening",
+            "plattform": "esphome",
+            "attributes": {},
+        },
+        {"entity_id": "script.ablauf", "name": "Ablauf", "bereich": None, "attributes": {}},
+    ]
+    k = baue_katalog(eintraege, {"sensor.akku_b"})
+    # was das Regelwerk nutzt, steht vorn und bleibt, auch wenn es eine Nebensache ist
+    assert [q.entity_id for q in k] == ["sensor.akku_b", "assist_satellite.box", "light.lampe"]
+    s_ = Schluessel()
+    weg: dict[str, list[str]] = {}
+    anonym = katalog_anonym(s_, k, {}, (), weg)
+    box = anonym[1]
+    assert box["plattform"] == "esphome" and box["aktuell"] == "listening" and box["bezeichnung"] == "box"
+    tabelle = katalog_tabelle(anonym)
+    kopf, *zeilen = tabelle.split("\n")
+    assert kopf.startswith("quelle|bereich|domaene") and len(zeilen) == 3
+    assert "q002|r01|assist_satellite||esphome|box||listening|||" in zeilen
+    assert zeilen[-1].startswith("q001|") and zeilen[-1].endswith("|ja")  # ohne Raum zuletzt, schon im Netz
+
+
+def test_statistik_fuer_vorgeschlagene_messgroessen():
+    meldungen = [
+        Meldung(s(i * 600), "sensor.lux", str(wert)) for i, wert in enumerate([2, 4, 50, 300, 320, 310])
+    ]
+    meldungen += [Meldung(s(0), "binary_sensor.zone", "off"), Meldung(s(900), "binary_sensor.zone", "on")]
+    meldungen += [Meldung(s(2700), "binary_sensor.zone", "unavailable")]
+    st = quellen_statistik(meldungen, s(0), s(3600))
+    assert st["sensor.lux"]["art"] == "zahl"
+    assert (
+        st["sensor.lux"]["min"] == 2 and st["sensor.lux"]["max"] == 320 and st["sensor.lux"]["median"] == 300
+    )
+    zone = st["binary_sensor.zone"]
+    assert zone["art"] == "zustand" and zone["zeitanteile"] == {"on": 0.5, "off": 0.25, "unavailable": 0.25}
+    assert zone["unbekannt_anteil"] == 0.25 and zone["meldungen"] == 3
 
 
 # --- Messpunkte bewerten --------------------------------------------------------
@@ -329,6 +410,11 @@ def test_anfrage_enthaelt_nur_umgeschluesseltes():
     for wort in GEHEIM:
         assert wort not in text
     assert "Schläft p01?" in text and "Du: Welcher Raum?" in text and "## Bestehendes Netz" in text
+    text = baue_anfrage(
+        ziel, [], [], regelwerk_schema(), netz, vorschlaege=[{"quelle": "q009"}], ist_entwurf=True
+    )
+    assert "## Entwurf (dein letzter Vorschlag" in text and "## Bestehendes Netz" not in text
+    assert '## Vom Bewohner vorgeschlagene Messpunkte\n{"quelle":"q009"}' in text
 
 
 def test_antwort_lesen():
@@ -452,7 +538,7 @@ async def test_ki_anfrage_ueber_websocket_ist_anonym(hass, setup, hass_ws_client
     }
     await client.send_json_auto_id({"type": "homebrain/ki/antwort", "text": json.dumps(antwort)})
     e = (await client.receive_json())["result"]
-    assert e["erklaerung"] == "erika_schlaeft wird vorsichtiger."
+    assert e["erklaerung"] == "„Erika schläft“ wird vorsichtiger."
     assert e["aenderungen"] == [{"aktion": "aendern", "art": "hinweis", "id": "erika_handy"}]
     assert e["entwurf"]["hinweise"][0]["punkte"] == 1
     await client.send_json_auto_id({"type": "homebrain/regelwerk/get"})
@@ -479,7 +565,7 @@ async def test_ki_senden_mit_ki_dienst(hass, setup, hass_ws_client, monkeypatch)
     )
     r = await client.receive_json()
     assert r["success"], r
-    assert r["result"]["rueckfrage"] == "In welchem Raum (kinderzimmer oder flur)?"
+    assert r["result"]["rueckfrage"] == "In welchem Raum („Kinderzimmer von Erika“ oder „Flur“)?"
     assert len(gesehen) == 1
     for wort in GEHEIM:
         assert wort not in gesehen[0], wort
@@ -506,3 +592,119 @@ async def test_panel_ist_angemeldet(hass, setup):
     assert "homebrain" in hass.data["frontend_panels"]
     panel = hass.data["frontend_panels"]["homebrain"]
     assert panel.require_admin and "homebrain-panel.js?v=" in panel.config["_panel_custom"]["module_url"]
+
+
+async def test_dialog_mit_vorgeschlagener_messgroesse_und_entwurf(hass, setup, hass_ws_client, monkeypatch):
+    """Der Bewohner schlägt eine Messgröße vor; die nächste Runde baut auf dem Entwurf auf."""
+    await _bereit(hass, setup, monkeypatch)
+    hass.states.async_set("binary_sensor.sofa_erika", "on", {"friendly_name": "Sofa Zone Erika"})
+    hass.states.async_set("light.stehlampe", "off", {"friendly_name": "Stehlampe"})
+
+    async def lade(_hass, start, _ende, quellen):
+        return [Meldung(start, q, "off") for q in quellen] + [
+            Meldung(start + timedelta(hours=1), q, "on") for q in quellen
+        ]
+
+    monkeypatch.setattr(ws, "async_lade_meldungen", lade)
+    client = await hass_ws_client(hass)
+    anfrage = {
+        "type": "homebrain/ki/anfrage",
+        "ziel": "Erika schläft besser erkennen.",
+        "vorschlaege": ["binary_sensor.sofa_erika", "sensor.gibt_es_nicht"],
+        "dialog": [
+            {"rolle": "ki", "text": "Welche Quelle? Vorgeschlagen: neu hinweis tuer_zu, merkmal flur."},
+            {"rolle": "nutzer", "text": "Die Stehlampe", "vorschlaege": ["light.stehlampe"]},
+        ],
+    }
+    await client.send_json_auto_id(anfrage)
+    r = (await client.receive_json())["result"]
+    text = r["anfrage"]
+    for wort in GEHEIM:
+        assert wort not in text, wort
+    je = {z["klartext"]: z for z in r["legende"]}
+    sofa, lampe = je["binary_sensor.sofa_erika"], je["light.stehlampe"]
+    assert sofa["bezeichnung"] == "sofa zone p01" and lampe["bezeichnung"] == "stehlampe"
+    assert f"[schlägt als Messpunkt vor: {sofa['schluessel']}]" in text
+    assert (
+        f"Bewohner: q-Stehlampe [schlägt als Messpunkt vor: {lampe['schluessel']}]".replace(
+            "q-Stehlampe", f"Die {lampe['schluessel']}"
+        )
+        in text
+    )
+    assert "Du: Welche Quelle? Vorgeschlagen: neu hinweis h02, merkmal r02." in text  # Kennungen der KI
+    abschnitt = text.split("## Vom Bewohner vorgeschlagene Messpunkte\n")[1].split("\n\n")[0]
+    zeilen = [json.loads(z) for z in abschnitt.split("\n")]
+    assert [z["quelle"] for z in zeilen] == [sofa["schluessel"], lampe["schluessel"]]
+    assert zeilen[0]["statistik"]["art"] == "zustand" and set(zeilen[0]["statistik"]["zeitanteile"]) == {
+        "on",
+        "off",
+    }
+    assert f"{lampe['schluessel']}||light|||stehlampe||off" in text  # Lampen stehen jetzt im Katalog
+    assert "homebrain" not in text.split("## Sensorkatalog")[1].split("##")[0]  # eigene Ausgaben fehlen
+
+    # Runde 1: Die KI baut die vorgeschlagene Quelle ein. Gespeichert wird nichts.
+    antwort = {
+        "erklaerung": "Sofa spricht dagegen.",
+        "hinzufuegen": {
+            "hinweise": [{"id": "sofa_belegt", "frage": "f01", "quelle": sofa["schluessel"], "punkte": -2}]
+        },
+    }
+    await client.send_json_auto_id({"type": "homebrain/ki/antwort", "text": json.dumps(antwort)})
+    e1 = (await client.receive_json())["result"]
+    assert e1["fehler"] == [] and e1["entwurf"]["hinweise"][-1]["quelle"] == "binary_sensor.sofa_erika"
+
+    # Runde 2: Der Entwurf geht als Grundlage mit; die KI ändert ihren eigenen Vorschlag weiter
+    await client.send_json_auto_id(anfrage | {"basis": e1["entwurf"], "mit_netz": False})
+    r = (await client.receive_json())["result"]
+    assert "## Entwurf (dein letzter Vorschlag" in r["anfrage"] and "sofa_belegt" not in r["anfrage"]
+    kante = next(
+        k for k, v in hass.data["homebrain_ki"][0].her.items() if v == "sofa_belegt" and k.startswith("h")
+    )
+    antwort = {"aendern": [{"art": "hinweis", "id": kante, "felder": {"punkte": -1}}]}
+    await client.send_json_auto_id({"type": "homebrain/ki/antwort", "text": json.dumps(antwort)})
+    e2 = (await client.receive_json())["result"]
+    assert e2["aenderungen"] == [{"aktion": "aendern", "art": "hinweis", "id": "sofa_belegt"}]
+    assert e2["entwurf"]["hinweise"][-1]["punkte"] == -1
+    await client.send_json_auto_id({"type": "homebrain/regelwerk/get"})
+    assert len((await client.receive_json())["result"]["hinweise"]) == 2  # das geltende Netz ist unberührt
+
+    await client.send_json_auto_id(anfrage | {"basis": {"fragen": [{"id": "x"}], "hinweise": [{"id": "y"}]}})
+    assert (await client.receive_json())["error"]["code"] == "ungueltig"
+
+
+async def test_eigene_woerter_fuer_die_bezeichnung(hass, setup, hass_ws_client, monkeypatch):
+    await _bereit(hass, setup, monkeypatch)
+    hass.states.async_set("binary_sensor.leseecke", "on", {"friendly_name": "Leseecke Erika"})
+    client = await hass_ws_client(hass)
+
+    async def bezeichnet() -> dict:
+        await client.send_json_auto_id({"type": "homebrain/ki/anfrage", "ziel": "Liest jemand?"})
+        r = (await client.receive_json())["result"]
+        return next(z for z in r["legende"] if z["klartext"] == "binary_sensor.leseecke")
+
+    z = await bezeichnet()
+    assert z["bezeichnung"] == "p01" and z["weggelassen"] == ["leseecke"]
+    await client.send_json_auto_id({"type": "homebrain/ki/woerter", "woerter": ["Leseecke"]})
+    assert (await client.receive_json())["result"]["woerter"] == ["leseecke"]
+    z = await bezeichnet()
+    assert z["bezeichnung"] == "leseecke p01" and z["weggelassen"] == []
+
+
+async def test_gewoehnliche_woerter_bleiben_im_eigenen_text(hass, setup, hass_ws_client):
+    """Eine Kennung wie „nachts“ darf den Satz des Bewohners nicht zerlegen."""
+    rw = persoenliches_regelwerk()
+    rw["merkmale"].append(
+        {"id": "nachts", "name": "Nachtzeit", "art": "uhrzeit", "von": "22:00", "bis": "06:00"}
+    )
+    await setup(rw)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "homebrain/ki/anfrage",
+            "ziel": "Nachts stimmt das nicht, siehe erika_tuer.",
+            "dialog": [{"rolle": "ki", "text": "Vorgeschlagen: geändert merkmal nachts."}],
+        }
+    )
+    text = (await client.receive_json())["result"]["anfrage"]
+    assert "Nachts stimmt das nicht, siehe m01." in text
+    assert "Du: Vorgeschlagen: geändert merkmal m02." in text

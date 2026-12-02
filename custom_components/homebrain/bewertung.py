@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Callable
+import contextlib
 import copy
 from datetime import datetime
 import math
@@ -236,3 +237,54 @@ def kandidaten(
                     )
     aus.sort(key=lambda k: k["trifft_sonst"] - k["trifft_bei_wahr"])
     return aus[:hoechstens]
+
+
+def quellen_statistik(meldungen: list[Meldung], start: datetime, ende: datetime) -> dict[str, dict[str, Any]]:
+    """Was eine Quelle im Zeitraum getan hat: Messwert (Spanne) oder Zustände (Zeitanteile).
+
+    Damit lässt sich beurteilen, ob eine vorgeschlagene Messgröße überhaupt etwas hergibt und
+    wo bei einem Messwert eine sinnvolle Grenze liegt.
+    """
+    je: dict[str, list[Meldung]] = {}
+    for m in sorted(meldungen, key=lambda m: m.zeit):
+        je.setdefault(m.entity_id, []).append(m)
+    tage = max((ende - start).total_seconds() / 86400, 1e-6)
+    aus: dict[str, dict[str, Any]] = {}
+    for quelle, reihe in je.items():
+        dauer: dict[str, float] = {}
+        zahlen: list[float] = []
+        wechsel = 0
+        for i, m in enumerate(reihe):
+            bis = reihe[i + 1].zeit if i + 1 < len(reihe) else ende
+            dauer[m.zustand] = dauer.get(m.zustand, 0.0) + max((bis - m.zeit).total_seconds(), 0.0)
+            if i and m.zustand != reihe[i - 1].zustand:
+                wechsel += 1
+            with contextlib.suppress(TypeError, ValueError):
+                zahlen.append(float(m.zustand))
+        gesamt = sum(dauer.values()) or 1.0
+        unbekannt = sum(d for z, d in dauer.items() if z.lower() in UNBEKANNT) / gesamt
+        gueltig = [m for m in reihe if m.zustand.lower() not in UNBEKANNT]
+        eintrag: dict[str, Any] = {
+            "meldungen": len(reihe),
+            "wechsel_pro_tag": round(wechsel / tage, 1),
+            "unbekannt_anteil": round(unbekannt, 2),
+        }
+        if gueltig and len(zahlen) >= 0.8 * len(gueltig):
+            zahlen.sort()
+
+            def stelle(p: float, zahlen: list[float] = zahlen) -> float:
+                return round(zahlen[min(int(p * len(zahlen)), len(zahlen) - 1)], 2)
+
+            eintrag |= {
+                "art": "zahl",
+                "min": stelle(0),
+                "p10": stelle(0.1),
+                "median": stelle(0.5),
+                "p90": stelle(0.9),
+                "max": stelle(1),
+            }
+        else:
+            oft = sorted(dauer.items(), key=lambda x: x[1], reverse=True)[:6]
+            eintrag |= {"art": "zustand", "zeitanteile": {z: round(d / gesamt, 2) for z, d in oft}}
+        aus[quelle] = eintrag
+    return aus

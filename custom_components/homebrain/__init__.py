@@ -50,7 +50,7 @@ class HomeBrainDaten:
     pruefpunkte: list[dict[str, Any]] = field(default_factory=list)
     # eigene KI-Dienste (mit Token, nur in .storage) und der zuletzt gewählte Dienst
     ki_store: Store | None = None
-    ki: dict[str, Any] = field(default_factory=lambda: {"dienste": [], "standard": "ha"})
+    ki: dict[str, Any] = field(default_factory=lambda: {"dienste": [], "standard": "ha", "woerter": []})
     melder: Melder | None = None
 
     def pruefpunkt_merken(self, eintrag: dict[str, Any]) -> None:

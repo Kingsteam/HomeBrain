@@ -56,6 +56,11 @@ Dazu die Sensor-Gesundheit je Quelle (verfügbar, Alter, Widerspruch). Ohne Prü
 - **Nachfragen:** nur wenn eingeschaltet, einmal je Episode, nicht in der Ruhezeit, höchstens n am Tag. Die Antwort wird als Rückmeldung und Prüfpunkt gespeichert. HomeBrain schaltet auch hier nichts.
 - Auffälligkeiten sind der Anlass, den KI-Dialog noch einmal über ein Netz laufen zu lassen („Mit KI ansehen“).
 
+## KI-Dialog als Gespräch, Angaben für die KI (ab 0.8.1)
+- **Katalog für die KI:** je Quelle Schlüssel, Raum (Schlüssel), Domäne, Geräteklasse, Plattform, Bezeichnung, Einheit, Zustand im Augenblick, mögliche Zustände, nützliche Attribute, „schon im Netz“. Die **Bezeichnung** entsteht aus Name und Kennung: Wörter der Liste in `woerter.py` und vom Bewohner erlaubte Wörter bleiben, Räume und Personen werden zu Schlüsseln, Kennungen mit Ziffern und alles Unbekannte fallen weg. Wohnräume stehen bewusst nicht in der Liste.
+- **Vorgeschlagene Messgrößen:** Der Bewohner hängt Quellen an eine Nachricht. Sie stehen in einem eigenen Abschnitt der Anfrage, mit Statistik aus dem Verlauf (`quellen_statistik`) und, falls Prüfpunkte da sind, mit der Trennschärfe (`kandidaten`).
+- **Runden:** Die erste Nachricht ist das Ziel, alles Weitere das Gespräch. Eine Runde der KI steht darin als Text (Rückfrage, Erklärung, Änderungen, Fehler). Der letzte fehlerfreie, noch nicht übernommene Entwurf geht als `basis` mit; die Antwort wird auf ihn angewendet. Gespeichert wird weiter erst auf Knopfdruck.
+
 ## Ortsfragen: Rechnung
 - Harte Weg-Bedingung trifft zu → „weg“. Sonst Punkte je Raum: belegt/frei, Hinweise, Gedächtnis, Nachbar, Ausschluss.
 - Gewogene Weg-Hinweise: „weg“ tritt wie ein Raum an (`weg_grundwert` + Punkte).

@@ -348,40 +348,95 @@ function kandidatEintrag(M, k) {
   return { id, frage: k.knoten, name: `${k.quelle} ist ${k.zustand}`, quelle: k.quelle, bedingung: { art: 'zustand_ist', wert: k.zustand }, punkte: k.wert === 'off' ? -k.vorschlag_punkte : k.vorschlag_punkte, herkunft: 'Kandidat' };
 }
 
-/* ---------- Ansicht: Neues Netz (KI) ---------- */
+/* ---------- Ansicht: KI-Dialog ---------- */
+const KI_AKT = { hinzufuegen: 'neu', aendern: 'geändert', entfernen: 'entfernt' };
+/* Eine Runde der KI als Text: So steht sie in der nächsten Anfrage im Gespräch. */
+function kiText(d) {
+  const E = d.E || {}, t = [];
+  if (E.rueckfrage) t.push(E.rueckfrage);
+  if (E.erklaerung) t.push(E.erklaerung);
+  if ((E.aenderungen || []).length) t.push('Vorgeschlagen: ' + E.aenderungen.map((a) => `${KI_AKT[a.aktion] || a.aktion} ${a.art} ${a.id}`).join(', ') + '.');
+  if ((E.fehler || []).length) t.push('Fehler in diesem Vorschlag (er gilt nicht): ' + E.fehler.join('; '));
+  if (d.uebernommen) t.push('Der Bewohner hat diesen Vorschlag übernommen.');
+  return t.join(' ') || 'Kein Vorschlag.';
+}
+/* Der letzte fehlerfreie Entwurf, der noch nicht übernommen ist: Darauf baut die nächste Runde auf. */
+function kiBasis(K) {
+  for (let i = K.dialog.length - 1; i >= 0; i--) { const d = K.dialog[i]; if (d.rolle !== 'ki') continue; if (d.uebernommen) return null; if (d.E.entwurf && !(d.E.fehler || []).length) return d.E.entwurf; }
+  return null;
+}
+function kiNachricht(K, type, mitNeu) {
+  const runden = K.dialog.map((d) => (d.rolle === 'nutzer' ? { rolle: 'nutzer', text: d.text, vorschlaege: d.vorschlaege || [] } : { rolle: 'ki', text: kiText(d) }));
+  if (mitNeu && K.text.trim()) runden.push({ rolle: 'nutzer', text: K.text.trim(), vorschlaege: K.vorschlaege });
+  if (!runden.length) return null;
+  const msg = { type, ziel: runden[0].text.slice(0, 2000), vorschlaege: runden[0].vorschlaege || [], dialog: runden.slice(1), mit_netz: K.mitNetz, mit_daten: K.mitDaten };
+  const basis = kiBasis(K); if (basis) msg.basis = basis;
+  return msg;
+}
+function kiQuelleName(D, id) { const q = ((D.katalog || []).find((x) => x.entity_id === id)) || ((D.netz && D.netz.quellen) || {})[id]; return (q && q.name) || id; }
+function kiTreffer(D, K) {
+  if (!D.katalog) return '<p class="klein">Lädt die Liste der Sensoren …</p>';
+  const w = K.suche.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!w.length) return `<p class="klein">Tippe einen Teil des Namens, zum Beispiel „Sofa“ oder „Tür“. Es gibt ${D.katalog.length} Sensoren und Geräte.</p>`;
+  const passt = D.katalog.filter((q) => !K.vorschlaege.includes(q.entity_id) && w.every((x) => (q.name + ' ' + q.entity_id).toLowerCase().includes(x)));
+  if (!passt.length) return '<p class="klein">Nichts gefunden. Versuche ein anderes Wort oder einen Teil der Entität.</p>';
+  return `<ul class="treffer">${passt.slice(0, 12).map((q) => `<li><button class="tr" data-a="ki-vor" data-id="${esc(q.entity_id)}"><span><b>${esc(q.name)}</b><code>${esc(q.entity_id)}</code></span><span class="klein">${q.zustand !== null && q.zustand !== undefined ? 'jetzt: ' + esc(q.zustand) + (q.einheit ? ' ' + esc(q.einheit) : '') : ''}${q.im_regelwerk ? ' · schon im Netz' : ''}</span></button></li>`).join('')}</ul>${passt.length > 12 ? `<p class="klein">${passt.length - 12} weitere. Tippe mehr, um einzugrenzen.</p>` : ''}`;
+}
+function kiRunde(D, U, M, d, i, letzte) {
+  if (d.rolle === 'nutzer') return `<div class="rede ich"><small>Du</small><p>${esc(d.text)}</p>${(d.vorschlaege || []).length ? `<div class="chips">${d.vorschlaege.map((v) => `<span class="chip">Messgröße: ${esc(kiQuelleName(D, v))}</span>`).join('')}</div>` : ''}</div>`;
+  const E = d.E, liste = (t, kl, xs) => (xs && xs.length ? `<h4>${t}</h4><ul class="punkte ${kl}">${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
+  const gut = E.entwurf && !(E.fehler || []).length, aus = U.laeuft ? ' disabled' : '';
+  let fuss = '';
+  if (d.uebernommen) fuss = `<p>${marke('gut', 'Übernommen')} Dieser Vorschlag gilt jetzt. Rücknahme unter „Verlauf“.</p>`;
+  else if (!letzte) fuss = gut ? '<p class="klein">Älterer Vorschlag. Der neueste steht weiter unten.</p>' : '';
+  else if (gut) fuss = `${d.vergleich ? `<h4>Nachrechner: jetzt gegen Vorschlag</h4>${vergleichTabelle(M, d.vergleich)}` : ''}<div class="knoepfe"><button class="k" data-a="ki-nachrechnen" data-i="${i}"${aus}>${U.laeuft === 'ki-nach' ? 'Rechnet …' : 'Nachrechnen'}</button><button class="k haupt" data-a="ki-uebernehmen" data-i="${i}"${aus}>Übernehmen</button></div><p class="klein">Passt etwas noch nicht? Schreib es unten, die KI ändert den Vorschlag.</p><details class="json" id="ki-json-${i}"><summary>Vorschlag als JSON ansehen</summary><pre>${esc(JSON.stringify(E.entwurf, null, 1))}</pre></details>`;
+  else if ((E.fehler || []).length) fuss = `<p class="hinweis schlecht">Der Vorschlag hat Fehler und lässt sich so nicht übernehmen.</p><div class="knoepfe"><button class="k haupt" data-a="ki-korrektur"${aus}>KI um Korrektur bitten</button></div>`;
+  return `<div class="rede ki"><small>KI</small>
+    ${E.rueckfrage ? `<p><b>${esc(E.rueckfrage)}</b></p>` : ''}${E.erklaerung ? `<p>${esc(E.erklaerung)}</p>` : ''}
+    ${(E.aenderungen || []).length ? `<h4>Änderungen am Netz</h4><ul class="punkte">${E.aenderungen.map((a) => `<li>${marke('blau', KI_AKT[a.aktion] || a.aktion)} ${esc(a.art)} <code>${esc(a.id)}</code></li>`).join('')}</ul>` : E.rueckfrage || E.erklaerung ? '' : '<p>Die KI schlägt keine Änderung vor.</p>'}
+    ${liste('Das ging nicht', 'schlecht', E.fehler)}${liste('Warnungen', 'warn', E.warnungen)}${liste('Diese Messpunkte fehlen laut KI', '', E.messpunkte_fehlen)}${fuss}</div>`;
+}
 function vKi(D, U) {
-  const K = U.ki, M = modell(D.netz), E = K.ergebnis;
-  const gespraech = K.dialog.length ? `<div class="gespraech">${K.dialog.map((d) => `<div class="rede ${d.rolle === 'nutzer' ? 'ich' : 'ki'}"><small>${d.rolle === 'nutzer' ? 'Du' : 'KI'}</small><p>${esc(d.text)}</p></div>`).join('')}</div>` : '';
-  let erg = '';
-  if (K.fertig) erg = `<section class="karte"><div class="karte-in"><p>${marke('gut', 'Übernommen')} Das Netz ist jetzt Teil der normalen Verbesserung (Messen, Messpunkte, Verlauf).</p><div class="knoepfe"><button class="k" data-a="ki-neu">Neuen Dialog beginnen</button></div></div></section>`;
-  else if (E) {
-    const liste = (t, kl, xs) => (xs && xs.length ? `<h4>${t}</h4><ul class="punkte ${kl}">${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
-    const AKT = { hinzufuegen: 'neu', aendern: 'geändert', entfernen: 'entfernt' };
-    erg = `<section class="karte"><header><h2>Antwort der KI</h2></header><div class="karte-in">
-      ${E.rueckfrage ? `<div class="rede ki"><small>KI fragt</small><p>${esc(E.rueckfrage)}</p></div><div class="feld"><label class="fl" for="ki-rueck">Deine Antwort</label><textarea id="ki-rueck" data-ki="rueckText" rows="3">${esc(K.rueckText)}</textarea></div><div class="knoepfe"><button class="k haupt" data-a="ki-weiter">Antwort ins Gespräch übernehmen</button></div><p class="klein">Danach oben erneut senden oder die neue Anfrage kopieren.</p>` : ''}
-      ${E.erklaerung ? `<p>${esc(E.erklaerung)}</p>` : ''}
-      ${(E.aenderungen || []).length ? `<h4>Änderungen am Netz</h4><ul class="punkte">${E.aenderungen.map((a) => `<li>${marke('blau', AKT[a.aktion] || a.aktion)} ${esc(a.art)} <code>${esc(a.id)}</code></li>`).join('')}</ul>` : E.rueckfrage ? '' : leer('Die KI schlägt keine Änderung vor.')}
-      ${liste('Das ging nicht', 'schlecht', E.fehler)}${liste('Warnungen', 'warn', E.warnungen)}${liste('Diese Messpunkte fehlen laut KI', '', E.messpunkte_fehlen)}
-      ${E.entwurf && !(E.fehler || []).length ? `${K.vergleich ? `<h4>Nachrechner: jetzt gegen Entwurf</h4>${vergleichTabelle(M, K.vergleich)}` : ''}<div class="knoepfe"><button class="k" data-a="ki-nachrechnen"${U.laeuft ? ' disabled' : ''}>${U.laeuft === 'ki-nach' ? 'Rechnet …' : 'Nachrechnen'}</button><button class="k haupt" data-a="ki-uebernehmen"${U.laeuft ? ' disabled' : ''}>Übernehmen</button></div><details class="json"><summary>Entwurf als JSON ansehen</summary><pre>${esc(JSON.stringify(E.entwurf, null, 1))}</pre></details>` : E.entwurf ? `<p class="hinweis schlecht">Der Entwurf hat Fehler und lässt sich so nicht übernehmen. Sag der KI im Gespräch, was nicht ging.</p>` : ''}
-    </div></section>`;
-  }
+  const K = U.ki, M = modell(D.netz), n = K.dialog.length, wartet = n && K.dialog[n - 1].rolle === 'nutzer';
+  const denkt = U.laeuft === 'ki-senden' || U.laeuft === 'ki-antwort';
+  const letzteKi = K.dialog.map((d) => d.rolle).lastIndexOf('ki');
+  const knoten = [...M.rw.fragen || [], ...M.rw.ortsfragen || [], ...M.rw.zustaende || []].slice(0, 8);
+  const start = n ? '' : `<div class="ki-start"><p>Schreib unten, was HomeBrain wissen oder besser können soll. Die KI fragt nach, schlägt Änderungen am Netz vor, und du kannst so lange weiterreden, bis es passt. Übernommen wird erst, wenn du „Übernehmen“ drückst.</p>${knoten.length ? `<div class="knoepfe">${knoten.map((k) => `<button class="k" data-a="ki-start" data-id="${esc(k.id)}">„${esc(k.name || k.id)}“ verbessern</button>`).join('')}</div>` : ''}</div>`;
+  const faden = K.dialog.map((d, i) => kiRunde(D, U, M, d, i, i === letzteKi)).join('');
+  const offen = denkt ? `<div class="rede ki denkt"><small>KI</small><p>Die KI denkt nach … Das kann eine Minute dauern.</p></div>` : wartet ? `<div class="rede ki"><small>Noch keine Antwort</small>${K.keinDienst ? `<p class="hinweis">${esc(K.keinDienst)}</p>` : '<p>Auf deine letzte Nachricht gibt es noch keine Antwort.</p>'}<div class="knoepfe"><button class="k haupt" data-a="ki-nochmal"${U.laeuft ? ' disabled' : ''}>Noch einmal senden</button></div><p class="klein">Du kannst unter „Einstellungen“ einen anderen KI-Dienst wählen oder unter „Was geht an die KI?“ die Anfrage kopieren und die Antwort von Hand einfügen.</p></div>` : '';
+  const chips = K.vorschlaege.length ? `<div class="chips">${K.vorschlaege.map((v) => `<span class="chip">Messgröße: ${esc(kiQuelleName(D, v))}<button class="x" data-a="ki-vor-weg" data-id="${esc(v)}" aria-label="${esc(kiQuelleName(D, v))} entfernen">×</button></span>`).join('')}</div>` : '';
+  const sucher = K.sucheOffen ? `<div class="sucher"><div class="feld"><label class="fl" for="ki-suche">Welche Messgröße soll helfen? Suche nach Name oder Entität</label><input type="text" id="ki-suche" data-ki="suche" value="${esc(K.suche)}" placeholder="zum Beispiel: Sofa" autocomplete="off"></div><div id="ki-treffer">${kiTreffer(D, K)}</div></div>` : '';
+  const X = D.dienste || {}, A = K.anfrage;
+  const ohne = A ? (A.legende || []).filter((l) => !l.bezeichnung).length : 0;
+  const leg = A ? [...(A.legende || [])].sort((x, y) => (y.weggelassen || []).length - (x.weggelassen || []).length) : [];
   return `<div class="stapel">
-    <section class="karte"><header><h2>1. Was soll HomeBrain wissen?</h2><small>mit einer KI einen Anfang für ein Netz finden</small></header><div class="karte-in">
-      <div class="feld"><label class="fl" for="ki-ziel">Beschreibe in eigenen Worten, welche Frage das Haus beantworten soll</label><textarea id="ki-ziel" data-ki="ziel" rows="3" placeholder="Zum Beispiel: Ich möchte wissen, ob gerade jemand im Arbeitszimmer arbeitet.">${esc(K.ziel)}</textarea></div>
-      <label class="haken"><input type="checkbox" data-ki="mitNetz"${K.mitNetz ? ' checked' : ''}>bestehendes Netz mitgeben (zum Verbessern und Erweitern)</label>
-      <label class="haken"><input type="checkbox" data-ki="mitDaten"${K.mitDaten ? ' checked' : ''}>Datenauszug mitgeben (Prüfpunkte, Kennzahlen, Bewertung der Messpunkte, Kandidaten)</label>
-      ${gespraech}</div></section>
-    <section class="karte"><header><h2>2. Ansehen, was an die KI geht</h2></header><div class="karte-in">
-      <p class="hinweis">Namen von Personen, Räumen und Geräten sind durch Schlüssel ersetzt. Was du selbst schreibst, geht so hinaus, bekannte Namen werden ersetzt.</p>
-      <div class="knoepfe"><button class="k" data-a="ki-anfrage"${U.laeuft ? ' disabled' : ''}>${U.laeuft === 'ki-anfrage' ? 'Lädt …' : 'Zeigen, was an die KI geht'}</button>${K.anfrage ? `<button class="k" data-a="ki-kopieren">Anfrage kopieren</button>` : ''}</div>
-      ${K.anfrage ? `<details class="json" open><summary>Anfrage (${esc(K.anfrage.zeichen)} Zeichen, ${esc(K.anfrage.schluessel)} Schlüssel)</summary><pre id="ki-anfrage-text">${esc(K.anfrage.anfrage)}</pre></details>${(K.anfrage.legende || []).length ? `<details class="json"><summary>Welcher Schlüssel ist welcher Sensor? (bleibt im Haus)</summary><p class="klein">Nennst du oben einen Sensor mit seinem genauen Namen, setzt HomeBrain selbst den Schlüssel ein. Du kannst auch gleich den Schlüssel schreiben, zum Beispiel „q007 ist der Stuhl“. Dann erfährt die KI aber, dass es um einen Stuhl geht.</p><table><thead><tr><th>Schlüssel</th><th>Name</th><th>Entität</th></tr></thead><tbody>${K.anfrage.legende.map((l) => `<tr><td><code>${esc(l.schluessel)}</code></td><td>${esc(l.name)}</td><td><code>${esc(l.klartext)}</code></td></tr>`).join('')}</tbody></table></details>` : ''}` : ''}</div></section>
-    <section class="karte"><header><h2>3. Senden oder Antwort einfügen</h2></header><div class="karte-in">
-      ${dienstBlock(D, U)}
-      <div class="knoepfe"><button class="k haupt" data-a="ki-senden"${U.laeuft ? ' disabled' : ''}>${U.laeuft === 'ki-senden' ? 'Die KI denkt nach …' : 'An die KI senden'}</button></div>
-      ${K.keinDienst ? `<p class="hinweis">${esc(K.keinDienst)} Du kannst oben einen anderen Dienst wählen oder die Anfrage kopieren, sie einer KI deiner Wahl geben und die Antwort hier einfügen.</p>` : ''}
-      <div class="feld"><label class="fl" for="ki-antwort">Oder: Antwort der KI hier einfügen</label><textarea id="ki-antwort" data-ki="antwortText" rows="4">${esc(K.antwortText)}</textarea></div>
-      <div class="knoepfe"><button class="k" data-a="ki-antwort"${U.laeuft ? ' disabled' : ''}>Eingefügte Antwort lesen</button></div></div></section>
-    ${erg}</div>`;
+    <section class="karte"><header><h2>Gespräch mit der KI</h2>${n ? `<small><button class="k leise" data-a="ki-neu"${U.laeuft ? ' disabled' : ''}>Neues Gespräch</button></small>` : '<small>Netz beginnen, erweitern, verbessern</small>'}</header><div class="karte-in">
+      ${start}${n || denkt ? `<div class="gespraech">${faden}${offen}</div>` : ''}<span id="ki-ende"></span>
+      <div class="verfasser">${chips}
+        <div class="feld"><label class="fl" for="ki-text">${n ? 'Deine Antwort oder dein nächster Wunsch' : 'Was soll HomeBrain wissen oder besser können?'}</label><textarea id="ki-text" data-ki="text" rows="3" placeholder="${n ? 'Zum Beispiel: Nimm dafür lieber die Zone am Sofa. Oder: Das stimmt nachts nicht.' : 'Zum Beispiel: Ich möchte wissen, ob gerade jemand am Schreibtisch arbeitet.'}">${esc(K.text)}</textarea></div>
+        ${sucher}
+        <div class="knoepfe"><button class="k" data-a="ki-suche-auf" aria-expanded="${K.sucheOffen}">${K.sucheOffen ? 'Suche schließen' : 'Messgröße dazunehmen'}</button><span class="rechts"><button class="k haupt" data-a="ki-senden"${U.laeuft || wartet ? ' disabled' : ''}>${denkt ? 'Die KI denkt nach …' : 'Senden'}</button></span></div>
+        <p class="klein">Die KI bekommt keine Namen: Personen, Räume und Geräte gehen als Schlüssel hinaus. Senden geht auch mit Strg+Eingabe (Mac: ⌘+Eingabe).</p>
+      </div></div></section>
+    <section class="karte"><div class="karte-in">
+      <details class="json" id="ki-einst"><summary>Einstellungen: KI-Dienst und was mitgeht</summary><div class="innen">
+        ${dienstBlock(D, U)}
+        <label class="haken"><input type="checkbox" data-ki="mitNetz"${K.mitNetz ? ' checked' : ''}>bestehendes Netz mitgeben (zum Verbessern und Erweitern)</label>
+        <label class="haken"><input type="checkbox" data-ki="mitDaten"${K.mitDaten ? ' checked' : ''}>Datenauszug mitgeben (Prüfpunkte, Kennzahlen, Bewertung der Messpunkte, Kandidaten)</label></div></details>
+      <details class="json" id="ki-sicht"><summary>Was geht an die KI? Ansehen, kopieren, von Hand arbeiten</summary><div class="innen">
+        <p class="klein">Hier siehst du genau den Text, der hinausginge, mit deiner Nachricht aus dem Feld oben. Zu jedem Sensor bekommt die KI Art, Raum (als Schlüssel) und eine Beschreibung aus harmlosen Wörtern wie „Zone“, „Sofa“, „Tür“. Alles andere aus dem Namen bleibt im Haus.</p>
+        <div class="knoepfe"><button class="k" data-a="ki-anfrage"${U.laeuft ? ' disabled' : ''}>${U.laeuft === 'ki-anfrage' ? 'Lädt …' : 'Zeigen, was an die KI geht'}</button>${A ? `<button class="k" data-a="ki-kopieren">Anfrage kopieren</button>` : ''}</div>
+        ${A ? `<details class="json" id="ki-anf"><summary>Anfrage (${esc(A.zeichen)} Zeichen, ${esc(A.schluessel)} Schlüssel)</summary><pre id="ki-anfrage-text">${esc(A.anfrage)}</pre></details>
+        <details class="json" id="ki-leg"><summary>Was weiß die KI über welchen Sensor? (${leg.length} Sensoren, ${ohne} ohne Beschreibung)</summary>
+          <p class="klein">Spalte „bleibt im Haus“: Wörter aus dem Namen, die nicht hinausgehen. Steht dort ein harmloses Wort, das der KI helfen würde (etwa der Name einer Zone), kannst du es unten erlauben.</p>
+          <div class="rollen hoch"><table><thead><tr><th>Schlüssel</th><th>Name</th><th>Das sieht die KI</th><th>Bleibt im Haus</th></tr></thead><tbody>${leg.map((l) => `<tr><td><code>${esc(l.schluessel)}</code></td><td>${esc(l.name)}<br><code>${esc(l.klartext)}</code></td><td>${l.bezeichnung ? esc(l.bezeichnung) : '<span class="klein">nur Art und Raum</span>'}</td><td class="klein">${esc((l.weggelassen || []).join(', '))}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
+        <div class="feld"><label class="fl" for="ki-woerter">Diese Wörter dürfen zusätzlich an die KI (durch Komma getrennt, keine Namen von Personen)</label><textarea id="ki-woerter" data-ki="woerterText" rows="2" placeholder="zum Beispiel: leseecke, hochbett">${esc(K.woerterText === null ? (X.woerter || []).join(', ') : K.woerterText)}</textarea></div>
+        <div class="knoepfe"><button class="k" data-a="ki-woerter"${U.laeuft || K.woerterText === null ? ' disabled' : ''}>Wörter speichern</button></div>
+        <h4>Ohne KI-Dienst arbeiten</h4>
+        <p class="klein">Anfrage zeigen und kopieren, einer KI deiner Wahl geben, ihre Antwort hier einfügen.</p>
+        <div class="feld"><label class="fl" for="ki-antwort">Antwort der KI einfügen</label><textarea id="ki-antwort" data-ki="antwortText" rows="4">${esc(K.antwortText)}</textarea></div>
+        <div class="knoepfe"><button class="k" data-a="ki-antwort"${U.laeuft ? ' disabled' : ''}>Eingefügte Antwort lesen</button></div></div></details>
+    </div></section></div>`;
 }
 
 /* ---------- Ansicht: Verlauf ---------- */
@@ -442,9 +497,9 @@ function vAuff(D, U) {
       <div class="knoepfe"><button class="k haupt" data-a="es-speichern"${U.laeuft || !U.es ? ' disabled' : ''}>Einstellungen speichern</button></div></div></section></div>`;
 }
 
-const REITER = [['antworten', 'Antworten'], ['netz', 'Netz'], ['messen', 'Messen'], ['messpunkte', 'Messpunkte'], ['auffaellig', 'Auffälliges'], ['ki', 'Neues Netz (KI)'], ['verlauf', 'Verlauf']];
+const REITER = [['antworten', 'Antworten'], ['netz', 'Netz'], ['messen', 'Messen'], ['messpunkte', 'Messpunkte'], ['auffaellig', 'Auffälliges'], ['ki', 'KI-Dialog'], ['verlauf', 'Verlauf']];
 const ANSICHT = { antworten: vAntworten, netz: vNetz, messen: vMessen, messpunkte: vMesspunkte, auffaellig: vAuff, ki: vKi, verlauf: vVerlauf };
-const neuerZustand = () => ({ reiter: 'antworten', offen: new Set(), rueck: null, wahl: null, entwurf: null, laeuft: null, ki: { ziel: '', mitNetz: true, mitDaten: false, dialog: [], anfrage: null, antwortText: '', rueckText: '', ergebnis: null, vergleich: null, fertig: false, keinDienst: false, dienst: '', neu: { kennung: '', name: '', art: 'anthropic', url: '', modell: '', token: '' } }, es: null });
+const neuerZustand = () => ({ reiter: 'antworten', offen: new Set(), rueck: null, wahl: null, entwurf: null, laeuft: null, ki: { text: '', vorschlaege: [], suche: '', sucheOffen: false, woerterText: null, mitNetz: true, mitDaten: false, dialog: [], anfrage: null, antwortText: '', keinDienst: false, dienst: '', neu: { kennung: '', name: '', art: 'anthropic', url: '', modell: '', token: '' } }, es: null });
 
 const STIL = `
 :host{--hb-akzent:var(--primary-color,#0277bd);--hb-karte:var(--card-background-color,#fff);--hb-bg:var(--primary-background-color,#f1f3f6);--hb-flaeche:var(--secondary-background-color,#edf0f4);--hb-text:var(--primary-text-color,#1a1f25);--hb-text2:var(--secondary-text-color,#5a6671);--hb-linie:var(--divider-color,#dce1e7);--hb-gut:var(--success-color,#2e7d32);--hb-warn:var(--warning-color,#a86400);--hb-schlecht:var(--error-color,#c62828);--hb-gegen:#c8772a;--hb-auf:var(--text-primary-color,#fff);--hb-mono:ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,monospace;
@@ -533,6 +588,14 @@ select,input[type=time],input[type=password]{font:inherit;color:var(--hb-text);b
 .verlauf-zeile{display:grid;grid-template-columns:104px minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:9px 16px;border-bottom:1px solid var(--hb-linie)}.verlauf-zeile:last-child{border-bottom:0}.verlauf-zeile b{font-weight:500}
 @media (max-width:560px){.verlauf-zeile{grid-template-columns:minmax(0,1fr) auto}.verlauf-zeile .vt{grid-column:1/-1;grid-row:2}}
 .gespraech{display:flex;flex-direction:column;gap:8px}.rede{border-radius:8px;padding:8px 12px;background:var(--hb-flaeche);max-width:72ch}.rede.ich{align-self:flex-end;background:color-mix(in srgb,var(--hb-akzent) 14%,var(--hb-karte))}
+.rede{display:flex;flex-direction:column;gap:6px}.rede.ki{align-self:flex-start;max-width:min(100%,86ch)}.rede.ki:has(table){align-self:stretch;max-width:100%}.rede.denkt{color:var(--hb-text2)}.rede>small{font-weight:500}
+.ki-start{display:flex;flex-direction:column;gap:10px}.verfasser{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--hb-linie);padding-top:12px}
+.knoepfe .rechts{margin-left:auto}.innen{display:flex;flex-direction:column;gap:10px;padding-top:10px}.rollen.hoch{max-height:360px;overflow:auto}
+.chip .x{font:inherit;background:none;border:0;color:var(--hb-text2);cursor:pointer;padding:0 0 0 6px;line-height:1}.chip .x:hover{color:var(--hb-schlecht)}
+.sucher{display:flex;flex-direction:column;gap:6px;background:var(--hb-flaeche);border-radius:8px;padding:10px 12px}.sucher input[type=text]{background:var(--hb-karte)}
+.treffer{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;max-height:300px;overflow:auto}
+.tr{width:100%;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:2px 12px;text-align:left;font:inherit;color:var(--hb-text);background:var(--hb-karte);border:1px solid var(--hb-linie);border-radius:6px;padding:6px 10px;cursor:pointer}
+.tr:hover{border-color:var(--hb-akzent)}.tr span:first-child{display:flex;flex-direction:column;min-width:0}.tr b{font-weight:500}
 .punkte{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px}.punkte.schlecht{color:var(--hb-schlecht)}.punkte.warn{color:var(--hb-warn)}
 #meldung{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;background:var(--hb-text);color:var(--hb-bg);border-radius:8px;padding:9px 16px;font-size:13px;max-width:calc(100vw - 32px);opacity:0;pointer-events:none;transition:opacity .2s;z-index:10}
 #meldung.da{opacity:1}@media (prefers-reduced-motion:reduce){#meldung{transition:none}}
@@ -556,6 +619,7 @@ class HomeBrainPanel extends Basis {
       s.innerHTML = `<style>${STIL}</style><div class="seite"><div class="kopf"><button class="menue" data-a="menue" aria-label="Menü">☰</button><h1>HomeBrain</h1><span class="stand" id="stand"></span><span class="rechts"><button class="k" data-a="neu-laden">Aktualisieren</button></span></div><div class="reiter" role="tablist" id="reiter"></div><main id="inhalt"><p class="leer">Lädt …</p></main></div><div id="meldung" role="status" aria-live="polite"></div>`;
       s.addEventListener('click', (ev) => this._klick(ev));
       s.addEventListener('keydown', (ev) => { const g = ev.target.closest && ev.target.closest('g.pille'); if (g && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); this._aktion(g.dataset); } });
+      s.addEventListener('keydown', (ev) => { if (ev.target && ev.target.id === 'ki-text' && ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); this._aktion({ a: 'ki-senden' }); } });
       s.addEventListener('input', (ev) => this._eingabe(ev));
     }
     if (this.classList) this.classList.toggle('schmal', !!this._narrow);
@@ -584,18 +648,24 @@ class HomeBrainPanel extends Basis {
   zeichne() {
     if (!this.shadowRoot) return;
     const U = this.U, D = this.D, alt = this.$('#netz-rahmen'), sl = alt ? alt.scrollLeft : 0;
+    const auf = [...this.shadowRoot.querySelectorAll('details[id][open]')].map((x) => x.id);
     this.$('#reiter').innerHTML = REITER.map(([id, t]) => `<button role="tab" aria-selected="${U.reiter === id}" data-a="reiter" data-id="${id}">${t}</button>`).join('');
     const rw = D.netz && D.netz.regelwerk;
     this.$('#stand').textContent = rw ? `Regelwerk Version ${rw.version}` : '';
     this.$('#inhalt').innerHTML = D.netz ? ANSICHT[U.reiter](D, U) : '<p class="leer">HomeBrain antwortet nicht. Bitte „Aktualisieren“ versuchen.</p>';
     const neu = this.$('#netz-rahmen'); if (neu) neu.scrollLeft = sl;
+    auf.forEach((id) => { const x = this.shadowRoot.getElementById(id); if (x) x.open = true; });
   }
+  /* Nach einer neuen Runde: ans Ende des Gesprächs rollen, Eingabefeld bereit. */
+  _kiUnten(feld) { const e = this.$('#ki-ende'); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'center' }); const f = this.$(feld || '#ki-text'); if (f && f.focus) { f.focus({ preventScroll: true }); if (f.setSelectionRange && f.value) f.setSelectionRange(f.value.length, f.value.length); } }
   _klick(ev) { const t = ev.target.closest && ev.target.closest('[data-a]'); if (!t || t.disabled) return; this._aktion(t.dataset); }
   _eingabe(ev) {
     const t = ev.target, U = this.U;
     if (t.dataset && t.dataset.kd) { U.ki.neu[t.dataset.kd] = t.value; return; }
     if (t.dataset && t.dataset.es) { const erst = !U.es; U.es = U.es || { ...((this.D.auff && this.D.auff.einstellungen) || {}) }; U.es[t.dataset.es] = t.type === 'checkbox' ? t.checked : t.type === 'number' ? parseFloat(t.value) : t.value; if (erst) { const k = this.$('[data-a="es-speichern"]'); if (k) k.disabled = false; } return; }
-    if (t.dataset && t.dataset.ki) { U.ki[t.dataset.ki] = t.type === 'checkbox' ? t.checked : t.value; if (!['antwortText', 'rueckText', 'dienst'].includes(t.dataset.ki)) U.ki.anfrage = null; return; }
+    if (t.dataset && t.dataset.ki === 'suche') { U.ki.suche = t.value; const x = this.$('#ki-treffer'); if (x) x.innerHTML = kiTreffer(this.D, U.ki); return; }
+    if (t.dataset && t.dataset.ki === 'woerterText') { const erst = U.ki.woerterText === null; U.ki.woerterText = t.value; if (erst) { const k = this.$('[data-a="ki-woerter"]'); if (k) k.disabled = false; } return; }
+    if (t.dataset && t.dataset.ki) { U.ki[t.dataset.ki] = t.type === 'checkbox' ? t.checked : t.value; if (!['antwortText', 'dienst'].includes(t.dataset.ki)) U.ki.anfrage = null; return; }
     const e = t.dataset && t.dataset.e, E = U.entwurf;
     if (!e || !E) return;
     const v = t.type === 'checkbox' ? t.checked : t.type === 'text' ? t.value : parseFloat(t.value);
@@ -622,10 +692,12 @@ class HomeBrainPanel extends Basis {
     try { await tun(); } catch (err) { if (err && err.code === 'ki_fehler') U.ki.keinDienst = err.message || 'Der KI-Dienst hat nicht geantwortet.'; else this.fehler(err); }
     U.laeuft = null; this.zeichne();
   }
-  _kiMsg(type) { const K = this.U.ki; return { type, ziel: K.ziel, dialog: K.dialog, mit_netz: K.mitNetz, mit_daten: K.mitDaten }; }
   async _aktion(d) {
     const U = this.U, D = this.D, K = U.ki, a = d.a;
-    const kiZiel = () => { if (K.ziel.trim().length < 3) { this.melde('Bitte zuerst beschreiben, was HomeBrain wissen soll.'); return false; } return true; };
+    /* Eine Runde senden: Die Nachricht steht schon im Gespräch, die Antwort kommt dazu. */
+    const kiRunde = (marke, hole) => this._mit(marke, async () => { try { const E = await hole(); K.dialog.push({ rolle: 'ki', E }); K.antwortText = ''; K.anfrage = null; } finally { setTimeout(() => this._kiUnten(), 0); } });
+    const kiDienst = async (msg) => { const dienst = dienstAktuell(D, K), E = await this.ws({ ...msg, dienst }); if (D.dienste && D.dienste.standard !== dienst) D.dienste = await this.ws({ type: 'homebrain/ki/dienst_waehlen', standard: dienst }); return E; };
+    const kiAblegen = () => { const text = K.text.trim() || (K.vorschlaege.length ? 'Bitte nimm diese Messgröße dazu.' : ''); if (!text) return true; if (text.length < 3) { this.melde('Bitte etwas mehr schreiben.'); return false; } K.dialog.push({ rolle: 'nutzer', text, vorschlaege: K.vorschlaege }); K.text = ''; K.vorschlaege = []; K.sucheOffen = false; K.suche = ''; return true; };
     switch (a) {
       case 'menue': this.dispatchEvent(new CustomEvent('hass-toggle-menu', { bubbles: true, composed: true })); return;
       case 'reiter': U.reiter = d.id; break;
@@ -642,22 +714,28 @@ class HomeBrainPanel extends Basis {
       case 'abschalten': return this._mit('speichern', async () => { await this.ws({ type: 'homebrain/aendern', art: 'hinweis', eintrag_id: d.id, felder: { aktiv: false }, grund: 'Panel: Kante nach Bewertung abgeschaltet' }); await this._gespeichert('Kante abgeschaltet. Rücknahme unter „Verlauf“.'); });
       case 'kandidat': return this._mit('speichern', async () => { const k = ((D.bew && D.bew.kandidaten) || [])[+d.i]; if (!k) return; await this.ws({ type: 'homebrain/hinzufuegen', art: 'hinweis', eintrag: kandidatEintrag(modell(D.netz), k), grund: 'Panel: Kandidat als Kante angelegt' }); await this._gespeichert('Kante angelegt. Bitte unter „Messen“ nachrechnen.'); });
       case 'zurueck': return this._mit('speichern', async () => { await this.ws({ type: 'homebrain/zuruecknehmen', nr: +d.nr }); await this._gespeichert('Zurückgenommen.'); });
-      case 'ki-anfrage': if (!kiZiel()) return; return this._mit('ki-anfrage', async () => { K.anfrage = await this.ws(this._kiMsg('homebrain/ki/anfrage')); });
+      case 'ki-anfrage': { const msg = kiNachricht(K, 'homebrain/ki/anfrage', true); if (!msg) { this.melde('Bitte zuerst oben schreiben, was HomeBrain wissen soll.'); return; } return this._mit('ki-anfrage', async () => { K.anfrage = await this.ws(msg); }); }
       case 'ki-kopieren': try { await navigator.clipboard.writeText(K.anfrage.anfrage); this.melde('Anfrage kopiert.'); } catch (err) { this.melde('Kopieren ging nicht. Bitte den Text von Hand markieren.'); } return;
-      case 'ki-senden': if (!kiZiel()) return; K.keinDienst = false; return this._mit('ki-senden', async () => { const dienst = dienstAktuell(D, K); K.ergebnis = await this.ws({ ...this._kiMsg('homebrain/ki/senden'), dienst }); K.vergleich = null; K.fertig = false; if (D.dienste && D.dienste.standard !== dienst) D.dienste = await this.ws({ type: 'homebrain/ki/dienst_waehlen', standard: dienst }); });
+      case 'ki-senden': { if (U.laeuft) return; if (!K.text.trim() && !K.vorschlaege.length) { this.melde('Bitte zuerst schreiben, was HomeBrain wissen oder besser können soll.'); return; } if (!kiAblegen()) return; K.keinDienst = false; const msg = kiNachricht(K, 'homebrain/ki/senden', false); return kiRunde('ki-senden', () => kiDienst(msg)); }
+      case 'ki-nochmal': { const msg = kiNachricht(K, 'homebrain/ki/senden', false); if (!msg) return; K.keinDienst = false; return kiRunde('ki-senden', () => kiDienst(msg)); }
+      case 'ki-korrektur': K.text = 'Bitte behebe die Fehler in deinem Vorschlag.'; return this._aktion({ a: 'ki-senden' });
+      case 'ki-start': { const k = modell(D.netz).namen[d.id] || d.id; K.text = `Ich möchte die Antwort „${k}“ verbessern. `; this.zeichne(); this._kiUnten(); return; }
+      case 'ki-suche-auf': K.sucheOffen = !K.sucheOffen; this.zeichne(); if (K.sucheOffen) { this._kiUnten('#ki-suche'); if (!D.katalog) { try { D.katalog = (await this.ws({ type: 'homebrain/katalog' })).quellen; } catch (err) { this.fehler(err); D.katalog = []; } const x = this.$('#ki-treffer'); if (x) x.innerHTML = kiTreffer(D, K); } } return;
+      case 'ki-vor': if (!K.vorschlaege.includes(d.id)) K.vorschlaege.push(d.id); K.suche = ''; K.anfrage = null; this.zeichne(); this._kiUnten('#ki-suche'); return;
+      case 'ki-vor-weg': K.vorschlaege = K.vorschlaege.filter((v) => v !== d.id); K.anfrage = null; break;
+      case 'ki-woerter': return this._mit('kd', async () => { D.dienste = await this.ws({ type: 'homebrain/ki/woerter', woerter: (K.woerterText || '').split(/[,;\n]+/).map((w) => w.trim()).filter(Boolean) }); K.woerterText = null; K.anfrage = null; this.melde('Wörter gespeichert. Sie gelten ab der nächsten Anfrage.'); });
       case 'kd-speichern': return this._mit('kd', async () => { const n = K.neu, msg = { type: 'homebrain/ki/dienst_speichern', kennung: n.kennung.trim(), name: n.name.trim(), art: n.art, url: n.url.trim(), modell: n.modell.trim() }; if (n.token) msg.token = n.token; D.dienste = await this.ws(msg); K.dienst = 'eigen:' + msg.kennung; K.neu = neuerZustand().ki.neu; this.melde('Dienst gespeichert und ausgewählt.'); });
       case 'kd-loeschen': return this._mit('kd', async () => { D.dienste = await this.ws({ type: 'homebrain/ki/dienst_waehlen', loeschen: d.id }); if (K.dienst === 'eigen:' + d.id) K.dienst = ''; this.melde('Dienst und Token gelöscht.'); });
       case 'es-speichern': return this._mit('es', async () => { const f = { ...U.es }; delete f.knoten; D.auff = await this.ws({ type: 'homebrain/einstellungen', felder: f }); U.es = null; this.melde('Einstellungen gespeichert.'); });
-      case 'auff-ki': { const x = ((D.auff && D.auff.liste) || [])[+d.i]; if (!x) return; const dienst = K.dienst; U.ki = neuerZustand().ki; U.ki.dienst = dienst; U.ki.ziel = `Auffällig ist „${x.name}“: ${AUFF[x.art] || x.art} (${x.text}), seit ${x.dauer_min} Minuten. Bitte sieh dir das Netz und die Daten an und schlage vor, wie es besser wird.`; U.ki.mitDaten = true; U.reiter = 'ki'; break; }
-      case 'ki-antwort': if (!K.antwortText.trim()) { this.melde('Bitte zuerst die Antwort der KI einfügen.'); return; } if (!K.anfrage) { this.melde('Bitte zuerst „Zeigen, was an die KI geht“ drücken. Die Antwort gehört zu genau dieser Anfrage.'); return; } return this._mit('ki-antwort', async () => { K.ergebnis = await this.ws({ type: 'homebrain/ki/antwort', text: K.antwortText }); K.vergleich = null; K.fertig = false; });
-      case 'ki-weiter': if (!K.rueckText.trim() || !K.ergebnis) return; K.dialog.push({ rolle: 'ki', text: K.ergebnis.rueckfrage }, { rolle: 'nutzer', text: K.rueckText.trim() }); K.rueckText = ''; K.antwortText = ''; K.ergebnis = null; K.anfrage = null; break;
-      case 'ki-nachrechnen': return this._mit('ki-nach', async () => { const r = await this.ws({ type: 'homebrain/nachrechnen', tage: 7, regelwerk: K.ergebnis.entwurf }); K.vergleich = r.vergleich || {}; });
-      case 'ki-uebernehmen': return this._mit('speichern', async () => { await this.ws({ type: 'homebrain/regelwerk/setzen', regelwerk: K.ergebnis.entwurf, grund: ('KI-Dialog: ' + K.ziel.trim()).slice(0, 120) }); K.fertig = true; await this._gespeichert('Übernommen.'); });
-      case 'ki-neu': U.ki = neuerZustand().ki; break;
+      case 'auff-ki': { const x = ((D.auff && D.auff.liste) || [])[+d.i]; if (!x) return; const dienst = K.dienst; U.ki = neuerZustand().ki; U.ki.dienst = dienst; U.ki.text = `Auffällig ist „${x.name}“: ${AUFF[x.art] || x.art} (${x.text}), seit ${x.dauer_min} Minuten. Bitte sieh dir das Netz und die Daten an und schlage vor, wie es besser wird.`; U.ki.mitDaten = true; U.reiter = 'ki'; break; }
+      case 'ki-antwort': { if (!K.antwortText.trim()) { this.melde('Bitte zuerst die Antwort der KI einfügen.'); return; } if (!K.anfrage) { this.melde('Bitte zuerst „Zeigen, was an die KI geht“ drücken. Die Antwort gehört zu genau dieser Anfrage.'); return; } if (!kiAblegen()) return; const text = K.antwortText; return kiRunde('ki-antwort', () => this.ws({ type: 'homebrain/ki/antwort', text })); }
+      case 'ki-nachrechnen': { const r0 = K.dialog[+d.i]; if (!r0 || !r0.E) return; return this._mit('ki-nach', async () => { const r = await this.ws({ type: 'homebrain/nachrechnen', tage: 7, regelwerk: r0.E.entwurf }); r0.vergleich = r.vergleich || {}; }); }
+      case 'ki-uebernehmen': { const r0 = K.dialog[+d.i]; if (!r0 || !r0.E || !r0.E.entwurf) return; const erste = (K.dialog.find((x) => x.rolle === 'nutzer') || {}).text || ''; return this._mit('speichern', async () => { await this.ws({ type: 'homebrain/regelwerk/setzen', regelwerk: r0.E.entwurf, grund: ('KI-Dialog: ' + erste.trim()).slice(0, 120) }); r0.uebernommen = true; await this._gespeichert('Übernommen.'); }); }
+      case 'ki-neu': { const dienst = K.dienst; U.ki = neuerZustand().ki; U.ki.dienst = dienst; break; }
       default: return;
     }
     this.zeichne();
   }
 }
 if (typeof customElements !== 'undefined' && !customElements.get('homebrain-panel')) customElements.define('homebrain-panel', HomeBrainPanel);
-if (typeof globalThis !== 'undefined' && globalThis.__HOMEBRAIN_TEST__) globalThis.__HOMEBRAIN_TEST__ = { ANSICHT, neuerZustand, waehle, entwurfAenderung, kandidatEintrag, modell, kanten, HomeBrainPanel };
+if (typeof globalThis !== 'undefined' && globalThis.__HOMEBRAIN_TEST__) globalThis.__HOMEBRAIN_TEST__ = { kiNachricht, kiBasis, kiText, ANSICHT, neuerZustand, waehle, entwurfAenderung, kandidatEintrag, modell, kanten, HomeBrainPanel };

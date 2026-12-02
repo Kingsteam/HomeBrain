@@ -13,6 +13,7 @@ import voluptuous as vol
 
 from . import websocket as ws
 from .anonym import (
+    _SCHLUESSEL,
     Schluessel,
     bereinige_text,
     katalog_anonym,
@@ -20,15 +21,18 @@ from .anonym import (
     pruefpunkte_anonym,
     regelwerk_anonym,
 )
-from .bewertung import ablation, bewerte_kanten, kandidaten
+from .bewertung import ablation, bewerte_kanten, kandidaten, quellen_statistik
 from .const import DOMAIN
 from .ki import baue_anfrage, baue_entwurf, lies_antwort
 from .ki_dienst import DienstFehler, frage_dienst, oeffentlich, speichere_dienst
 from .nachrechner import kennzahlen, spiele
+from .regelwerk import Regelwerk
 from .schema import regelwerk_schema
 from .wache import pruefe_einstellungen
+from .woerter import ist_harmlos, pruefe_woerter
 
-KI_STAND = f"{DOMAIN}_ki"  # letzter Schlüsselsatz, nur im Speicher
+KI_STAND = f"{DOMAIN}_ki"  # letzter Schlüsselsatz und Grundlage des Entwurfs, nur im Speicher
+MAX_VORSCHLAEGE = 20
 KANDIDATEN_DOMAENEN = ("binary_sensor", "input_boolean", "device_tracker", "lock", "cover", "input_select")
 MAX_KANDIDATEN_QUELLEN = 300
 _TAGE = vol.All(vol.Coerce(float), vol.Range(min=0.01, max=30))
@@ -148,65 +152,202 @@ async def ws_bewertung(hass: HomeAssistant, connection: websocket_api.ActiveConn
 
 _KI = {
     vol.Required("ziel"): vol.All(str, vol.Length(min=3, max=2000)),
-    vol.Optional("dialog", default=list): [{vol.Required("rolle"): str, vol.Required("text"): str}],
+    vol.Optional("dialog", default=list): [
+        {vol.Required("rolle"): str, vol.Required("text"): str, vol.Optional("vorschlaege"): [str]}
+    ],
     vol.Optional("mit_netz", default=True): bool,
     vol.Optional("mit_daten", default=False): bool,
     vol.Optional("tage", default=7): _TAGE,
+    # Messgrößen, die der Bewohner gleich mit dem Ziel vorschlägt (Entitäten aus dem Katalog)
+    vol.Optional("vorschlaege", default=list): [str],
+    # Entwurf aus der vorigen Runde: Darauf baut die nächste Antwort auf (gespeichert wird nichts)
+    vol.Optional("basis"): dict,
 }
 
 
-def _namen(hass: HomeAssistant, s: Schluessel, katalog: list[Any], rw: Any) -> dict[str, str]:
-    """Bekannte Namen (Personen, Räume, Geräte) → Schlüssel, um Freitext zu bereinigen."""
+def _orte(hass: HomeAssistant, s: Schluessel, rw: Any) -> dict[str, str]:
+    """Räume und Personen → Schlüssel. Damit bleiben sie in der Bezeichnung einer Quelle erkennbar."""
     from homeassistant.helpers import area_registry as ar
 
     namen: dict[str, str] = {}
-    for q in katalog:
-        namen[q.name] = namen[q.entity_id] = s.gib(q.entity_id, "q")
     for area in ar.async_get(hass).async_list_areas():
         namen[area.name] = s.gib(area.id, "r")
     for r in rw.raeume:
         namen[r.name] = namen[r.id] = s.gib(r.id, "r")
-    for knoten in [*rw.fragen, *rw.ortsfragen, *rw.zustaende, *rw.merkmale]:
-        namen[knoten.name] = namen[knoten.id] = s.text(knoten.id)
     for st in hass.states.async_all("person"):
-        teile = [st.name, *st.name.split()]
-        for teil in teile:
+        for teil in [st.name, *st.name.split()]:
             namen[teil] = s.gib(f"person:{st.name}", "p")
     return namen
 
 
-async def _anfrage(hass: HomeAssistant, e: Any, msg: dict) -> tuple[str, Schluessel]:
+def _namen(
+    s: Schluessel, katalog: list[Any], rw: Any, orte: dict[str, str], erlaubt: Any = ()
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Bekannte Namen → Schlüssel, um Freitext zu bereinigen: (für den Bewohner, für Runden der KI).
+
+    Im Text des Bewohners wird eine Kennung aus einem einzelnen gewöhnlichen Wort („nachts“,
+    „tür“) nicht ersetzt, sonst wird aus „Nachts stimmt das nicht“ ein Rätsel. In den Runden der
+    KI stehen Kennungen als Kennungen: Dort wird jede ersetzt, auch die der Kanten.
+    """
+    nutzer: dict[str, str] = {}
+    ki: dict[str, str] = {}
+    for q in katalog:
+        nutzer[q.name] = nutzer[q.entity_id] = s.gib(q.entity_id, "q")
+    nutzer.update(orte)
+    for knoten in [*rw.fragen, *rw.ortsfragen, *rw.zustaende, *rw.merkmale]:
+        nutzer[knoten.name] = ki[knoten.id] = s.text(knoten.id)
+        if not ist_harmlos(knoten.id, erlaubt):
+            nutzer[knoten.id] = ki[knoten.id]
+    for kante in [*rw.hinweise, *rw.orthinweise, *rw.anker, *rw.gewohnheiten]:
+        ki[kante.id] = s.text(kante.id)
+        if "_" in kante.id:
+            nutzer[kante.id] = ki[kante.id]
+    return nutzer, nutzer | ki
+
+
+async def _vorschlaege(
+    hass: HomeAssistant, rt: Any, s: Schluessel, quellen: list[str], je_quelle: dict[str, Any], tage: float
+) -> list[dict[str, Any]]:
+    """Vorgeschlagene Messgrößen: Katalogzeile, was sie zuletzt taten, wie gut sie zur Wahrheit passen."""
+    if not quellen:
+        return []
+    ende = dt_util.utcnow()
+    start = ende - timedelta(days=tage)
+    statistik: dict[str, Any] = {}
+    trennt: list[dict[str, Any]] = []
+    try:
+        meldungen = await ws.async_lade_meldungen(hass, start, ende, quellen)
+    except Exception:  # ohne Verlauf geht es auch: dann nur die Katalogzeile
+        meldungen = []
+    if meldungen:
+        punkte = [p for p in _punkte(rt) if start.isoformat() < p["zeit"]]
+
+        def rechne() -> None:
+            statistik.update(quellen_statistik(meldungen, start, ende))
+            trennt.extend(kandidaten(punkte, meldungen, set(), min_pruefpunkte=4, min_abstand=0.2))
+
+        await hass.async_add_executor_job(rechne)
+    aus = []
+    for q in quellen:
+        eintrag = dict(je_quelle[q])
+        if q in statistik:
+            eintrag["statistik"] = s.wandle(statistik[q])
+        if passt := [k for k in trennt if k["quelle"] == q][:6]:
+            eintrag["trennt"] = s.wandle(
+                [{k: v for k, v in zeile.items() if k != "quelle"} for zeile in passt]
+            )
+        aus.append(eintrag)
+    return aus
+
+
+async def _anfrage(hass: HomeAssistant, e: Any, msg: dict) -> dict[str, Any]:
+    """Den Text für die KI bauen. Gibt Text, Schlüsselsatz und Legende zurück; merkt sich den Stand."""
     rt = e.runtime_data
     rw = rt.kern.regelwerk
+    basis = msg.get("basis")
+    if basis is not None:
+        try:
+            rw = Regelwerk.from_dict(basis)
+        except (KeyError, TypeError, ValueError) as err:
+            raise ValueError(f"Der Entwurf aus der vorigen Runde ist nicht lesbar: {err}") from err
+        if fehler := rw.validate():
+            raise ValueError("Der Entwurf aus der vorigen Runde hat Fehler: " + "; ".join(fehler[:3]))
+    daten = rw.to_dict()
     s = Schluessel()
-    merke_regelwerk(s, rw.to_dict())  # zuerst, damit Räume und Knoten ihre Schlüssel-Art bekommen
+    merke_regelwerk(s, daten)  # zuerst, damit Räume und Knoten ihre Schlüssel-Art bekommen
     katalog = ws.katalog_von(hass, rw.quellen())
-    kat = katalog_anonym(s, katalog)
-    netz = regelwerk_anonym(s, rw.to_dict()) if msg["mit_netz"] else None
+    orte = _orte(hass, s, rw)
+    weg: dict[str, list[str]] = {}
+    kat = katalog_anonym(s, katalog, orte, rt.ki.get("woerter") or (), weg)
+    je_quelle = {s.her[k["quelle"]]: k for k in kat}
+    netz = regelwerk_anonym(s, daten) if msg["mit_netz"] or basis is not None else None
     auszug = None
     if msg["mit_daten"]:
         roh = await async_auswertung(hass, e, msg["tage"], False, True)
         auszug = s.wandle({k: v for k, v in roh.items() if k != "pruefpunkte"})
         auszug["pruefpunkte"] = pruefpunkte_anonym(s, _punkte(rt), dt_util.as_local)
-    namen = _namen(hass, s, katalog, rw)
-    ziel = bereinige_text(s, msg["ziel"], namen)
-    dialog = [{"rolle": d["rolle"], "text": bereinige_text(s, d["text"], namen)} for d in msg["dialog"]]
-    text = baue_anfrage(ziel, dialog, kat, regelwerk_schema(), netz, auszug)
-    hass.data[KI_STAND] = s
-    return text, s
+    namen, namen_ki = _namen(s, katalog, rw, orte, rt.ki.get("woerter") or ())
+
+    alle: list[str] = []
+
+    def mit_vorschlag(text: str, quellen: list[str], rolle: str = "nutzer") -> str:
+        """Freitext bereinigen und dazuschreiben, welche Quellen der Bewohner dabei vorschlägt."""
+        text = bereinige_text(s, text, namen if rolle == "nutzer" else namen_ki)
+        gut = [q for q in quellen if q in je_quelle]
+        alle.extend(q for q in gut if q not in alle)
+        return text + (f" [schlägt als Messpunkt vor: {', '.join(s.hin[q] for q in gut)}]" if gut else "")
+
+    ziel = mit_vorschlag(msg["ziel"], msg["vorschlaege"])
+    dialog = [
+        {"rolle": d["rolle"], "text": mit_vorschlag(d["text"], d.get("vorschlaege") or [], d["rolle"])}
+        for d in msg["dialog"]
+    ]
+    vor = await _vorschlaege(hass, rt, s, alle[:MAX_VORSCHLAEGE], je_quelle, msg["tage"])
+    text = baue_anfrage(
+        ziel, dialog, kat, regelwerk_schema(), netz, auszug, vorschlaege=vor, ist_entwurf=basis is not None
+    )
+    hass.data[KI_STAND] = (s, daten if basis is not None else None)
+    # Die Legende geht nur an die eigene Oberfläche, nie an die KI.
+    legende = [
+        {
+            "schluessel": k["quelle"],
+            "klartext": q.entity_id,
+            "name": q.name,
+            "bezeichnung": k["bezeichnung"],
+            "weggelassen": weg.get(q.entity_id, []),
+        }
+        for q in katalog
+        if (k := je_quelle.get(q.entity_id))
+    ]
+    return {"text": text, "schluessel": s, "legende": legende}
 
 
 def _entwurf(hass: HomeAssistant, e: Any, text: str) -> dict[str, Any]:
-    s: Schluessel | None = hass.data.get(KI_STAND)
-    if s is None:
+    stand = hass.data.get(KI_STAND)
+    if stand is None:
         raise ValueError("Es gibt keine offene Anfrage. Bitte zuerst eine Anfrage erzeugen.")
+    s, basis = stand
     antwort = lies_antwort(text)
-    ergebnis = baue_entwurf(e.runtime_data.kern.regelwerk.to_dict(), antwort, s)
+    grundlage = basis or e.runtime_data.kern.regelwerk.to_dict()
+    ergebnis = baue_entwurf(grundlage, antwort, s)
+    lesbar = _lesbar(hass, s, ergebnis["entwurf"] or grundlage)
     for feld in ("rueckfrage", "erklaerung"):
         if ergebnis[feld]:
-            ergebnis[feld] = s.zurueck({"name": ergebnis[feld]})["name"]
-    ergebnis["messpunkte_fehlen"] = [s.zurueck({"name": t})["name"] for t in ergebnis["messpunkte_fehlen"]]
+            ergebnis[feld] = lesbar(ergebnis[feld])
+    ergebnis["messpunkte_fehlen"] = [lesbar(t) for t in ergebnis["messpunkte_fehlen"]]
     return ergebnis
+
+
+def _lesbar(hass: HomeAssistant, s: Schluessel, regelwerk: dict[str, Any]) -> Any:
+    """Text der KI für den Bewohner: statt der Schlüssel die Namen, die er kennt (bleibt im Haus)."""
+    from homeassistant.helpers import area_registry as ar
+
+    namen: dict[str, str] = {a.id: a.name for a in ar.async_get(hass).async_list_areas()}
+    for liste in (
+        "raeume",
+        "fragen",
+        "ortsfragen",
+        "zustaende",
+        "merkmale",
+        "hinweise",
+        "orthinweise",
+        "anker",
+    ):
+        for e in regelwerk.get(liste) or []:
+            if e.get("name"):
+                namen[str(e["id"])] = str(e["name"])
+
+    def name(schluessel: str) -> str:
+        klar = s.her.get(schluessel)
+        if klar is None:
+            return schluessel
+        if klar.startswith("person:"):
+            return klar[7:]
+        if schluessel.startswith("q") and (st := hass.states.get(klar)) is not None:
+            return f"„{st.name}“"
+        return f"„{namen[klar]}“" if klar in namen else klar
+
+    return lambda text: _SCHLUESSEL.sub(lambda m: name(m.group(0)), text)
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/ki/anfrage", **_KI})
@@ -214,19 +355,22 @@ def _entwurf(hass: HomeAssistant, e: Any, text: str) -> dict[str, Any]:
 @websocket_api.async_response
 async def ws_ki_anfrage(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
     """Zeigt genau den Text, der an die KI ginge. Sendet nichts."""
-    if e := ws._eintrag(hass, connection, msg["id"]):
-        text, s = await _anfrage(hass, e, msg)
-        # Die Legende geht nur an die eigene Oberfläche, nie an die KI.
-        legende = []
-        for schluessel, klartext in sorted(s.her.items()):
-            if schluessel.startswith("q"):
-                state = hass.states.get(klartext)
-                legende.append(
-                    {"schluessel": schluessel, "klartext": klartext, "name": state.name if state else ""}
-                )
-        connection.send_result(
-            msg["id"], {"anfrage": text, "zeichen": len(text), "schluessel": len(s.her), "legende": legende}
-        )
+    if not (e := ws._eintrag(hass, connection, msg["id"])):
+        return
+    try:
+        a = await _anfrage(hass, e, msg)
+    except ValueError as err:
+        connection.send_error(msg["id"], "ungueltig", str(err))
+        return
+    connection.send_result(
+        msg["id"],
+        {
+            "anfrage": a["text"],
+            "zeichen": len(a["text"]),
+            "schluessel": len(a["schluessel"].her),
+            "legende": a["legende"],
+        },
+    )
 
 
 @websocket_api.websocket_command(
@@ -290,8 +434,8 @@ async def ws_ki_senden(hass: HomeAssistant, connection: websocket_api.ActiveConn
         return
     rt = e.runtime_data
     wahl = msg.get("dienst") or (f"ha:{msg['ki_entitaet']}" if msg.get("ki_entitaet") else rt.ki["standard"])
-    text, _s = await _anfrage(hass, e, msg)
     try:
+        text = (await _anfrage(hass, e, msg))["text"]
         ergebnis = _entwurf(hass, e, await _frage_ki(hass, rt, wahl, text))
     except DienstFehler as err:
         connection.send_error(msg["id"], "ki_fehler", str(err))
@@ -311,6 +455,7 @@ def _dienste(hass: HomeAssistant, rt: Any) -> dict[str, Any]:
         "ha_verfuegbar": hass.services.has_service("ai_task", "generate_data"),
         "eigene": [oeffentlich(d) for d in rt.ki["dienste"]],
         "standard": rt.ki["standard"],
+        "woerter": list(rt.ki.get("woerter") or []),
     }
 
 
@@ -378,6 +523,28 @@ async def ws_ki_dienst_waehlen(
     connection.send_result(msg["id"], _dienste(hass, rt))
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/ki/woerter",
+        vol.Required("woerter"): [vol.All(str, vol.Length(max=60))],
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_ki_woerter(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Wörter, die in der Bezeichnung einer Quelle zusätzlich an die KI dürfen (z. B. Namen von Zonen)."""
+    if not (e := ws._eintrag(hass, connection, msg["id"])):
+        return
+    rt = e.runtime_data
+    try:
+        rt.ki["woerter"] = pruefe_woerter(msg["woerter"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "ungueltig", str(err))
+        return
+    await rt.ki_store.async_save(rt.ki)
+    connection.send_result(msg["id"], _dienste(hass, rt))
+
+
 # --- Auffälligkeiten und Nachfragen ---------------------------------------------
 
 
@@ -423,6 +590,7 @@ BEFEHLE = (
     ws_ki_dienste,
     ws_ki_dienst_speichern,
     ws_ki_dienst_waehlen,
+    ws_ki_woerter,
     ws_auffaellig,
     ws_einstellungen,
 )
