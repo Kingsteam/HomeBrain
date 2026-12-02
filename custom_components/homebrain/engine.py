@@ -52,6 +52,9 @@ class Beitrag:
     punkte: float  # 0, wenn er nicht zutrifft oder unbekannt ist
     gezaehlt: bool = True  # False: ein stärkerer Hinweis seiner Gruppe zählt statt ihm
     ist_daten: bool = True  # False: Gewohnheit (zählt Punkte, aber nicht als „Daten vorhanden“)
+    # Kanten mit Voraussetzung (nur_wenn): wie weit sie gilt (0-1) und ob die Kante deshalb ruht
+    anteil: float = 1.0
+    ruht: bool = False
 
 
 @dataclass
@@ -66,7 +69,9 @@ class Ergebnis:
     def grund(self, frage: Frage, antwort: bool) -> str:
         """Klartext: die stärksten Hinweise in Richtung der Antwort."""
         if not self.daten_ok:
-            fehlend = [b.hinweis.name for b in self.beitraege if b.trifft_zu is None and b.ist_daten]
+            fehlend = [
+                b.hinweis.name for b in self.beitraege if b.trifft_zu is None and b.ist_daten and not b.ruht
+            ]
             text = "Zu wenige Hinweise"
             if fehlend:
                 text += ": " + ", ".join(fehlend[:3]) + " nicht verfügbar"

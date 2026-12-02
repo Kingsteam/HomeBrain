@@ -748,3 +748,110 @@ def test_unschaerfe_validierung():
     assert any("unschaerfe" in f for f in Regelwerk.from_dict(rw).validate())
     rw["hinweise"][-1]["bedingung"] = {"art": "zustand_ist", "wert": "on", "unschaerfe": 2}
     assert any("unschaerfe" in f for f in Regelwerk.from_dict(rw).validate())
+
+
+# --- Kanten mit Voraussetzung (nur_wenn): echtes Netz ---------------------------
+
+
+def _kette(**mehr: Any) -> dict[str, Any]:
+    """„Im Bett“ baut auf „daheim“ auf: Der Bettsensor zählt nur, wenn jemand daheim ist."""
+    daten: dict[str, Any] = {
+        "fragen": [
+            {"id": "daheim", "name": "Daheim", "mindest_hinweise": 0},
+            {"id": "im_bett", "name": "Im Bett", "mindest_hinweise": 0},
+        ],
+        "hinweise": [
+            {
+                "id": "h_tel",
+                "frage": "daheim",
+                "quelle": "binary_sensor.telefon",
+                "punkte": 4,
+                "punkte_nein": -4,
+            },
+            {
+                "id": "h_bett",
+                "frage": "im_bett",
+                "quelle": "binary_sensor.bett",
+                "punkte": 4,
+                "punkte_nein": -2,
+                "nur_wenn": [{"quelle": "schluss.daheim", "bedingung": AN}],
+            },
+            {
+                "id": "h_fort",
+                "frage": "im_bett",
+                "quelle": "binary_sensor.auto_fort",
+                "punkte": -3,
+                "nur_wenn": [
+                    {"quelle": "schluss.daheim", "bedingung": {"art": "zustand_ist", "wert": "off"}}
+                ],
+            },
+        ],
+    }
+    daten.update(mehr)
+    return daten
+
+
+def _beitrag(netz: Netz, frage: str, hinweis: str) -> Any:
+    return next(b for b in netz.stand[frage].ergebnis.beitraege if b.hinweis.id == hinweis)
+
+
+def test_voraussetzung_trifft_zu_kante_zaehlt():
+    welt = Welt()
+    for e in ("telefon", "bett", "auto_fort"):
+        welt.setze(f"binary_sensor.{e}", "on", T0)
+    netz = baue(_kette(), welt)
+    bett = _beitrag(netz, "im_bett", "h_bett")
+    assert not bett.ruht and bett.trifft_zu is True
+    assert bett.punkte == pytest.approx(4 * netz.stand["daheim"].ergebnis.wahrscheinlichkeit)
+    fort = _beitrag(netz, "im_bett", "h_fort")  # der andere Zweig ruht
+    assert fort.ruht and fort.trifft_zu is None and abs(fort.punkte) < 0.1
+
+
+def test_voraussetzung_trifft_nicht_zu_anderer_zweig():
+    welt = Welt()
+    welt.setze("binary_sensor.telefon", "off", T0)
+    welt.setze("binary_sensor.bett", "on", T0)
+    welt.setze("binary_sensor.auto_fort", "on", T0)
+    netz = baue(_kette(), welt)
+    assert _beitrag(netz, "im_bett", "h_bett").ruht  # Bettsensor uninteressant: niemand daheim
+    fort = _beitrag(netz, "im_bett", "h_fort")
+    assert not fort.ruht and fort.punkte < -2.5
+    assert netz.stand["im_bett"].ergebnis.wahrscheinlichkeit < 0.2
+
+
+def test_voraussetzung_unbekannt_ist_kein_nein():
+    welt = Welt()
+    welt.setze("binary_sensor.bett", "on", T0)
+    daten = _kette()
+    daten["fragen"][0]["mindest_hinweise"] = 1  # ohne Telefon: „daheim“ weiß nicht
+    netz = baue(daten, welt)
+    bett = _beitrag(netz, "im_bett", "h_bett")
+    assert bett.ruht and bett.punkte == 0 and bett.trifft_zu is None
+    # eine ruhende Kante ist keine verfügbare Quelle und fehlt nicht im Grund
+    daten["fragen"][1]["mindest_hinweise"] = 1
+    netz = baue(daten, welt)
+    stand = netz.stand["im_bett"]
+    assert not stand.ergebnis.daten_ok
+    assert "nicht verfügbar" not in stand.ergebnis.grund(stand.frage, False)
+    assert stand.attribute()["hinweise"][0]["ruht"] is True
+
+
+def test_voraussetzung_im_regelwerk():
+    rw = Regelwerk.from_dict(_kette())
+    assert rw.validate() == []
+    ordnung, fehler = rw.reihenfolge()
+    assert not fehler and ordnung.index(("frage", "daheim")) < ordnung.index(("frage", "im_bett"))
+    assert rw.to_dict()["hinweise"][1]["nur_wenn"][0]["quelle"] == "schluss.daheim"
+    # Entität als Voraussetzung wird abonniert
+    daten = _kette()
+    daten["hinweise"][1]["nur_wenn"] = [{"quelle": "binary_sensor.nacht"}]
+    assert "binary_sensor.nacht" in Regelwerk.from_dict(daten).quellen()
+    # Kreis über die Voraussetzung
+    daten = _kette()
+    daten["hinweise"][0]["nur_wenn"] = [{"quelle": "schluss.im_bett"}]
+    assert any("Kreis" in f for f in Regelwerk.from_dict(daten).validate())
+    # Verweis ins Leere und zu viele
+    daten = _kette()
+    daten["hinweise"][1]["nur_wenn"] = [{"quelle": "schluss.gibts_nicht"}] * 4
+    fehler = Regelwerk.from_dict(daten).validate()
+    assert any("gibts_nicht" in f for f in fehler) and any("höchstens" in f for f in fehler)

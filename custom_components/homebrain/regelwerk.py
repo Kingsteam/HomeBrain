@@ -18,6 +18,7 @@ from .const import (
     MAX_GEWOHNHEITEN,
     MAX_HINWEISE,
     MAX_MERKMALE,
+    MAX_NUR_WENN,
     MAX_ORTSFRAGEN,
     MAX_RAEUME,
     MAX_URSACHEN,
@@ -157,6 +158,9 @@ class Hinweis:
     punkte_nein: float = 0.0
     # Hinweise derselben Gruppe messen dasselbe: es zählt nur der stärkste
     gruppe: str | None = None
+    # Voraussetzung: Die Kante zählt nur, soweit diese Quellen zutreffen (anteilig nach
+    # Wahrscheinlichkeit). So wird aus Knoten ein Netz: „erst wenn A gilt, ist B interessant“.
+    nur_wenn: list[Bedingt] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Hinweis:
@@ -172,6 +176,7 @@ class Hinweis:
             herkunft=str(data.get("herkunft", "von Hand")),
             punkte_nein=float(data.get("punkte_nein", 0.0)),
             gruppe=str(data["gruppe"]) if data.get("gruppe") else None,
+            nur_wenn=[Bedingt.from_dict(b) for b in data.get("nur_wenn") or []],
         )
 
 
@@ -627,6 +632,8 @@ class Regelwerk:
         k: list[tuple[tuple[str, str], str, str, Bedingung]] = []
         for h in self.hinweise:
             k.append((("frage", h.frage), f"Hinweis {h.id!r}", h.quelle, h.bedingung))
+            for b in h.nur_wenn:
+                k.append((("frage", h.frage), f"Hinweis {h.id!r} (nur wenn)", b.quelle, b.bedingung))
         for o in self.ortsfragen:
             for b in [*o.weg, *o.ausschluss_ausser]:
                 k.append((("ortsfrage", o.id), f"Ortsfrage {o.id!r}", b.quelle, b.bedingung))
@@ -807,6 +814,10 @@ class Regelwerk:
         for h in self.hinweise:
             if not PUNKTE_MIN <= h.punkte_nein <= PUNKTE_MAX:
                 fehler.append(f"Hinweis {h.id!r}: punkte_nein außerhalb {PUNKTE_MIN}-{PUNKTE_MAX}")
+            if len(h.nur_wenn) > MAX_NUR_WENN:
+                fehler.append(f"Hinweis {h.id!r}: höchstens {MAX_NUR_WENN} Voraussetzungen (nur_wenn)")
+            for b in h.nur_wenn:
+                fehler.extend(_pruefe_bedingt(f"Hinweis {h.id!r} (nur wenn)", b))
         fehler.extend(self._validate_orte(ids, hids))
         fehler.extend(self._validate_netz())
         return fehler
@@ -1070,6 +1081,7 @@ class Regelwerk:
     def quellen(self) -> set[str]:
         """Alle Entitäten, die das Regelwerk liest."""
         q = {h.quelle for h in self.hinweise if h.aktiv}
+        q |= {b.quelle for h in self.hinweise if h.aktiv for b in h.nur_wenn}
         q |= {r.belegt for r in self.raeume}
         q |= {h.quelle for h in self.orthinweise if h.aktiv}
         q |= {b.quelle for h in self.orthinweise if h.aktiv for b in h.auch}

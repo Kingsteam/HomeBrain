@@ -13,6 +13,7 @@ from typing import Any
 
 from .const import (
     BEDINGUNGEN,
+    MAX_NUR_WENN,
     MAX_URSACHEN,
     MAX_WERTE,
     MERKMAL_ARTEN,
@@ -147,6 +148,15 @@ def regelwerk_schema() -> dict[str, Any]:
             ),
             "punkte_nein": _txt("Kantengewicht, wenn die Quelle nicht zutrifft (Vorgabe 0)", **_PUNKTE),
             "gruppe": _GRUPPE,
+            "nur_wenn": _txt(
+                "Voraussetzung: Die Kante zählt nur, soweit alle diese Quellen zutreffen (anteilig nach "
+                "ihrer Wahrscheinlichkeit; bei einer Frage zählt die angezeigte Wahrscheinlichkeit). "
+                "Trifft die Voraussetzung nicht zu, ruht die Kante: Sie gibt keine Punkte und zählt "
+                "nicht als verfügbare Quelle. Für „wenn A nicht gilt“: zustand_ist off",
+                type="array",
+                maxItems=MAX_NUR_WENN,
+                items=_bedingt(mit_punkten=False),
+            ),
             "aktiv": {"type": "boolean"},
             "lernbar": {"type": "boolean"},
             "herkunft": _txt("wer den Hinweis vorgeschlagen hat (z. B. „von Hand“, „KI“)", type="string"),

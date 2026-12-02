@@ -15,6 +15,8 @@ SIGNAL_FRAGE: Final = "homebrain_frage_{}"
 # Grenzen des Regelwerks (siehe docs/KONZEPT.md, Abschnitt Obergrenzen)
 MAX_FRAGEN: Final = 60
 MAX_HINWEISE: Final = 600
+# Voraussetzungen je Kante („nur wenn“)
+MAX_NUR_WENN: Final = 3
 PUNKTE_MIN: Final = -10.0
 PUNKTE_MAX: Final = 10.0
 MINDESTDAUER_MAX_S: Final = 3600

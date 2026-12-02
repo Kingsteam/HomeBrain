@@ -151,6 +151,7 @@ class FragenStand:
                     "trifft_zu": b.trifft_zu,
                     "punkte": b.punkte,
                 }
+                | ({"ruht": b.ruht, "anteil": round(b.anteil, 2)} if b.hinweis.nur_wenn else {})
                 for b in e.beitraege
             ],
         }
@@ -304,8 +305,13 @@ class Netz:
             if stand.antwort == von or (g.raum == von and stand.antwort == ORT_UNBEKANNT):
                 g.merke(nach, jetzt, stand.frage.gewichte.raumwechsel)
 
-    def wert(self, quelle: str, bedingung: Bedingung, jetzt: datetime) -> tuple[float | None, float | None]:
+    def wert(
+        self, quelle: str, bedingung: Bedingung, jetzt: datetime, voll: bool = False
+    ) -> tuple[float | None, float | None]:
         """Wie sicher eine Quelle zutrifft (0-1, None = weiß nicht) und wann neu zu prüfen ist.
+
+        `voll`: bei einer Frage die angezeigte Wahrscheinlichkeit samt Grundannahme nehmen
+        (für Voraussetzungen: Dort wird nichts addiert, also zählt auch nichts doppelt).
 
         Entitäten und Merkmale liefern 0 oder 1 (unscharfe Zahlen-Vergleiche auch
         Zwischenwerte), Schlüsse (Fragen, Ortsfragen) ihre Wahrscheinlichkeit. Verweise zeigen
@@ -322,7 +328,7 @@ class Netz:
             e = stand.ergebnis
             if not e.daten_ok:
                 return None, None
-            if bedingung.art in ("zahl_ueber", "zahl_unter"):
+            if voll or bedingung.art in ("zahl_ueber", "zahl_unter"):
                 # Schwelle in Prozent: die angezeigte Wahrscheinlichkeit
                 return richtung(e.wahrscheinlichkeit, bedingung), None
             # Weitergegeben wird nur, was die Hinweise beitragen, nicht die Grundannahme
@@ -690,10 +696,23 @@ class Netz:
         naechste: float | None = None
         for h in self.regelwerk.hinweise_fuer(frage.id):
             p, warten = self.wert(h.quelle, h.bedingung, jetzt)
-            trifft = None if p is None else p >= 0.5
-            beitraege.append(Beitrag(h, trifft, kantenbeitrag(p, h.punkte, h.punkte_nein)))
             if warten is not None:
                 naechste = warten if naechste is None else min(naechste, warten)
+            trifft = None if p is None else p >= 0.5
+            if not h.nur_wenn:
+                beitraege.append(Beitrag(h, trifft, kantenbeitrag(p, h.punkte, h.punkte_nein)))
+                continue
+            # Voraussetzung: Die Kante zählt nur, soweit alle Voraussetzungen zutreffen.
+            # „Weiß nicht“ bei einer Voraussetzung heißt: Die Kante ruht (nie ein Nein).
+            anteil: float | None = 1.0
+            for b in h.nur_wenn:
+                v, warten = self.wert(b.quelle, b.bedingung, jetzt, voll=True)
+                if warten is not None:
+                    naechste = warten if naechste is None else min(naechste, warten)
+                anteil = None if anteil is None or v is None else anteil * v
+            ruht = anteil is None or anteil < 0.5
+            punkte = (anteil or 0.0) * kantenbeitrag(p, h.punkte, h.punkte_nein)
+            beitraege.append(Beitrag(h, None if ruht else trifft, punkte, anteil=anteil or 0.0, ruht=ruht))
         for g in self.regelwerk.gewohnheiten_fuer(frage.id):
             pg = self._gewohnheit(g, jetzt)
             if pg is None:
