@@ -2,6 +2,17 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.5.0] - 2026-12-02
+### Neu: Schlussnetz (Stufe 1)
+- **Merkmale** (`merkmale[]`): benannte Zwischensignale. Arten `bedingung` (mit `nachwirkung_s`: „Tür war in den letzten 2 Minuten offen“), `mindestens` (`anzahl` von `teile[]` innerhalb von `innerhalb_s`: Kombination), `zaehler` (Bedingung `anzahl` Mal wahr innerhalb von `innerhalb_s`).
+- **Verweise statt Entitäten:** Jede Quelle darf `merkmal.<id>` oder `schluss.<frage|ortsfrage>` sein. So baut ein Schluss auf dem nächsten auf. Bei Ortsfragen nennt die Bedingung den Raum (`zustand_ist raum_b` oder `weg`).
+- **Gewichtete Kanten:** `punkte` gilt, wenn die Quelle zutrifft, neu `punkte_nein`, wenn nicht. Bei einem Schluss zählt das Gewicht anteilig nach dessen Deutlichkeit (100 % → volles Gewicht, 50 % → nichts, 0 % → `punkte_nein`).
+- **Gruppen** (`gruppe` an Hinweisen und Ort-Hinweisen): Hinweise, die dasselbe messen, zählen zusammen nur so viel wie der stärkste.
+- Das Regelwerk wird als Netz geprüft: unbekannte Verweise und Kreise werden abgelehnt. Gerechnet wird in fester Reihenfolge (jeder Knoten nach seinen Quellen), bei jeder Änderung einer Quelle das ganze Netz.
+- `homebrain.frage` und `homebrain/warum` beantworten auch Merkmale. Schema `homebrain-regelwerk/3`; Änderungsart `merkmal`.
+### Hinweis
+- Merkmale mit Gedächtnis (Nachwirkung, Zeitfenster, Zähler) fangen nach einem Neustart leer an.
+
 ## [0.4.0] - 2026-12-02
 ### Geändert
 - **Keine Gewichte mehr fest im Code.** Die Grundgewichte der Ortsfragen (belegt, frei, Gedächtnis, Rückmeldung, Raumwechsel, Nachbar, Ausschluss und ab welcher Sicherheit, Schwelle für „unbekannt“, Wechselabstand) stehen im Regelwerk je Ortsfrage unter `gewichte`. Fehlt ein Wert, gilt die bisherige Vorgabe; bestehende Regelwerke rechnen unverändert.

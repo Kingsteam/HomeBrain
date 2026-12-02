@@ -33,9 +33,10 @@ from .const import (
     SIGNAL_FRAGE,
     UNBEKANNT,
 )
-from .engine import Antwortzustand, Beitrag, Ergebnis, rechne
+from .engine import Antwortzustand, Beitrag, Ergebnis, kantenbeitrag, rechne, staerkste_je_gruppe
+from .netz import MerkmalStand
 from .ort import Gedaechtnis, OrtBeitrag, OrtErgebnis, OrtZustand, RaumLage, rechne_ort
-from .regelwerk import Bedingt, Bedingung, Frage, Ortsfrage, Regelwerk
+from .regelwerk import Bedingt, Bedingung, Frage, Ortsfrage, Regelwerk, verweis
 
 
 def pruefe_bedingung(
@@ -75,6 +76,27 @@ def pruefe_bedingung(
     if seit >= bedingung.seit_mindestens_s:
         return True, None
     return False, bedingung.seit_mindestens_s - seit
+
+
+def richtung(p: float | None, bedingung: Bedingung) -> float | None:
+    """Wahrscheinlichkeit eines Ja/Nein-Knotens (Merkmal, Frage) durch die Bedingung lesen.
+
+    zustand_ist on (oder ohne Wert) → p; off oder zustand_nicht on → 1 - p;
+    zahl_ueber/zahl_unter vergleichen die Wahrscheinlichkeit in Prozent (→ 0 oder 1).
+    """
+    if p is None:
+        return None
+    if bedingung.art in ("zahl_ueber", "zahl_unter"):
+        try:
+            grenze = float(bedingung.wert)
+        except (TypeError, ValueError):
+            return None
+        prozent = p * 100
+        return float(prozent > grenze if bedingung.art == "zahl_ueber" else prozent < grenze)
+    ja = str(bedingung.wert).lower() != "off"
+    if bedingung.art == "zustand_nicht":
+        ja = not ja
+    return p if ja else 1.0 - p
 
 
 @dataclass
@@ -154,10 +176,17 @@ class HomeBrainKern:
         self.rechnungen: int = 0
         self._abmelden: list[CALLBACK_TYPE] = []
         self._timer: dict[str, CALLBACK_TYPE] = {}
-        self._fragen_je_quelle: dict[str, set[str]] = {}
-        self._ort_quellen: set[str] = set()
+        self._quellen: set[str] = set()
         self.orte: dict[str, OrtStand] = {}
+        self.merkmale: dict[str, MerkmalStand] = {}
         self._raum_namen = {r.id: r.name for r in regelwerk.raeume}
+        ordnung, _fehler = regelwerk.reihenfolge()
+        aktiv = {("frage", f.id) for f in self.aktive_fragen}
+        aktiv |= {("ortsfrage", o.id) for o in self.aktive_ortsfragen}
+        aktiv |= {("merkmal", m.id) for m in regelwerk.merkmale if m.aktiv}
+        # Rechenreihenfolge: jeder Knoten nach seinen Quellen (Kreise lehnt validate() ab)
+        self._ordnung = [n for n in ordnung if n in aktiv]
+        self._gesendet: dict[str, Any] = {}
 
     @property
     def aktive_ortsfragen(self) -> list[Ortsfrage]:
@@ -171,32 +200,27 @@ class HomeBrainKern:
     def async_start(self) -> None:
         """Erste Rechnung und Quellen abonnieren."""
         jetzt = dt_util.utcnow()
+        leer_frage = Ergebnis(0.0, 0.5, False, [])
         for frage in self.aktive_fragen:
-            for h in self.regelwerk.hinweise_fuer(frage.id):
-                self._fragen_je_quelle.setdefault(h.quelle, set()).add(frage.id)
-            ergebnis, _ = self._rechne(frage, jetzt)
             zustand = Antwortzustand(antwort=False, seit=jetzt)
-            # Start ohne Mindestdauer: sofort die Antwort aus den jetzigen Daten.
-            zustand.antwort = zustand.ziel(frage, ergebnis)
-            zustand.letzte = ergebnis
-            self.stand[frage.id] = FragenStand(frage, zustand, ergebnis)
+            self.stand[frage.id] = FragenStand(frage, zustand, leer_frage)
         for o in self.aktive_ortsfragen:
-            self._ort_quellen |= {b.quelle for b in [*o.weg, *o.ausschluss_ausser]}
-            for h in self.regelwerk.orthinweise_fuer(o.id):
-                self._ort_quellen |= {h.quelle} | {b.quelle for b in h.auch}
             leer = OrtErgebnis(ORT_UNBEKANNT, {}, {}, False)
             zustand = OrtZustand(ORT_UNBEKANNT, jetzt)
             self.orte[o.id] = OrtStand(o, zustand, leer, Gedaechtnis(), self._raum_namen)
+        for m in self.regelwerk.merkmale:
+            if m.aktiv:
+                self.merkmale[m.id] = MerkmalStand(m)
+        self._quellen = set(self.regelwerk.quellen())
         if self.orte:
-            self._ort_quellen |= {r.belegt for r in self.regelwerk.raeume}
-            self._ort_quellen |= set(self.regelwerk.raumwechsel)
-            self._rechne_orte(jetzt, start=True)
+            self._quellen |= set(self.regelwerk.raumwechsel)
+        self._rechne_alles(jetzt, start=True)
+        if self.orte:
             self._abmelden.append(
                 async_track_time_interval(self.hass, self._ort_takt, timedelta(seconds=ORT_TAKT_S))
             )
-        quellen = set(self._fragen_je_quelle) | self._ort_quellen
-        if quellen:
-            abo = async_track_state_change_event(self.hass, sorted(quellen), self._bei_aenderung)
+        if self._quellen:
+            abo = async_track_state_change_event(self.hass, sorted(self._quellen), self._bei_aenderung)
             self._abmelden.append(abo)
 
     @callback
@@ -210,12 +234,9 @@ class HomeBrainKern:
 
     @callback
     def _bei_aenderung(self, event: Event[EventStateChangedData]) -> None:
-        for frage_id in self._fragen_je_quelle.get(event.data["entity_id"], ()):
-            self.async_neu_rechnen(frage_id)
-        if event.data["entity_id"] in self._ort_quellen:
-            if event.data["entity_id"] in self.regelwerk.raumwechsel:
-                self._raumwechsel(event.data.get("old_state"), event.data.get("new_state"))
-            self.async_orte_neu_rechnen()
+        if self.orte and event.data["entity_id"] in self.regelwerk.raumwechsel:
+            self._raumwechsel(event.data.get("old_state"), event.data.get("new_state"))
+        self.async_alles_neu_rechnen()
 
     def _raumwechsel(self, alt: State | None, neu: State | None) -> None:
         """Ein gemeldeter Weg von A nach B: wer zuletzt in A war, ist jetzt vermutlich in B."""
@@ -238,14 +259,48 @@ class HomeBrainKern:
 
     @callback
     def async_orte_neu_rechnen(self) -> None:
+        self.async_alles_neu_rechnen()
+
+    @callback
+    def async_neu_rechnen(self, _frage_id: str | None = None) -> None:
+        self.async_alles_neu_rechnen()
+
+    @callback
+    def async_alles_neu_rechnen(self) -> None:
         start = time.perf_counter()
-        self._rechne_orte(dt_util.utcnow())
+        self._rechne_alles(dt_util.utcnow())
         self.rechenzeit_ms = (time.perf_counter() - start) * 1000
         self._rechenzeit_max_ms = max(self._rechenzeit_max_ms, self.rechenzeit_ms)
         self.rechnungen += 1
 
+    def wert(self, quelle: str, bedingung: Bedingung, jetzt: datetime) -> tuple[float | None, float | None]:
+        """Wie sicher eine Quelle zutrifft (0-1, None = weiß nicht) und wann neu zu prüfen ist.
+
+        Entitäten und Merkmale liefern 0 oder 1, Schlüsse (Fragen, Ortsfragen)
+        ihre Wahrscheinlichkeit. Verweise zeigen immer auf Knoten, die in dieser
+        Runde schon gerechnet sind (Reihenfolge aus Regelwerk.reihenfolge()).
+        """
+        art, ziel = verweis(quelle)
+        if art == "entitaet":
+            trifft, warten = pruefe_bedingung(bedingung, self.hass.states.get(quelle), jetzt)
+            return (None if trifft is None else float(trifft)), warten
+        if art == "merkmal":
+            m = self.merkmale.get(ziel)
+            p = None if m is None or m.wert is None else float(m.wert)
+            return richtung(p, bedingung), None
+        if (stand := self.stand.get(ziel)) is not None:
+            e = stand.ergebnis
+            return richtung(e.wahrscheinlichkeit if e.daten_ok else None, bedingung), None
+        if (ort := self.orte.get(ziel)) is not None:
+            p = ort.ergebnis.anteil(str(bedingung.wert))
+            if p is not None and bedingung.art == "zustand_nicht":
+                p = 1.0 - p
+            return p, None
+        return None, None
+
     def _bedingt(self, b: Bedingt, jetzt: datetime) -> tuple[bool | None, float | None]:
-        return pruefe_bedingung(b.bedingung, self.hass.states.get(b.quelle), jetzt)
+        p, warten = self.wert(b.quelle, b.bedingung, jetzt)
+        return (None if p is None else p >= 0.5), warten
 
     def _lage(self) -> list[RaumLage]:
         lage: list[RaumLage] = []
@@ -262,9 +317,60 @@ class HomeBrainKern:
             lage.append(RaumLage(r.id, r.name, belegt, personen, tuple(r.nachbarn)))
         return lage
 
-    def _rechne_orte(self, jetzt: datetime, start: bool = False) -> None:
-        """Alle Ortsfragen der Reihe nach (wegen des Ausschlusses)."""
-        lage = self._lage()
+    def _rechne_alles(self, jetzt: datetime, start: bool = False) -> None:
+        """Das ganze Netz der Reihe nach: Merkmale, Fragen, Ortsfragen nach ihren Quellen."""
+        lage = self._lage() if self.orte else []
+        naechste: float | None = None
+        for art, kennung in self._ordnung:
+            if art == "merkmal":
+                w = self._rechne_merkmal(self.merkmale[kennung], jetzt)
+            elif art == "frage":
+                w = self._rechne_frage(self.stand[kennung], jetzt, start)
+            else:
+                w = self._rechne_ortsfrage(self.orte[kennung], lage, jetzt, start)
+            if w is not None:
+                naechste = w if naechste is None else min(naechste, w)
+        for kennung in [*self.stand, *self.orte]:
+            jetzt_attr = self.antwort(kennung)
+            if self._gesendet.get(kennung) != jetzt_attr:
+                self._gesendet[kennung] = jetzt_attr
+                async_dispatcher_send(self.hass, SIGNAL_FRAGE.format(kennung))
+        self._plane("netz", naechste, self.async_alles_neu_rechnen)
+
+    def _rechne_merkmal(self, stand: MerkmalStand, jetzt: datetime) -> float | None:
+        m = stand.merkmal
+        teile = m.teile if m.art == "mindestens" else [Bedingt(m.name, m.quelle, m.bedingung)]
+        werte: list[bool | None] = []
+        naechste: float | None = None
+        for b in teile:
+            trifft, warten = self._bedingt(b, jetzt)
+            werte.append(trifft)
+            if warten is not None:
+                naechste = warten if naechste is None else min(naechste, warten)
+        w = stand.rechne(werte, jetzt)
+        if w is not None:
+            naechste = w if naechste is None else min(naechste, w)
+        return naechste
+
+    def _rechne_frage(self, stand: FragenStand, jetzt: datetime, start: bool) -> float | None:
+        ergebnis, naechste = self._rechne(stand.frage, jetzt)
+        stand.ergebnis = ergebnis
+        if start:
+            # Start ohne Mindestdauer: sofort die Antwort aus den jetzigen Daten.
+            stand.zustand.antwort = stand.zustand.ziel(stand.frage, ergebnis)
+            stand.zustand.letzte = ergebnis
+            return naechste
+        stand.zustand.aktualisiere(stand.frage, ergebnis, jetzt)
+        faellig = stand.zustand.faellig_in(stand.frage, jetzt)
+        if faellig is not None:
+            naechste = faellig if naechste is None else min(naechste, faellig)
+        return naechste
+
+    def _rechne_ortsfrage(
+        self, stand: OrtStand, lage: list[RaumLage], jetzt: datetime, start: bool
+    ) -> float | None:
+        """Eine Ortsfrage (frühere Ortsfragen sind schon gerechnet, wegen des Ausschlusses)."""
+        o = stand.frage
         belegt = {r.raum: r.belegt for r in lage}
         naechste: float | None = None
 
@@ -273,71 +379,74 @@ class HomeBrainKern:
             if w is not None:
                 naechste = w if naechste is None else min(naechste, w)
 
-        for o in self.aktive_ortsfragen:
-            stand = self.orte[o.id]
-            weg_grund = None
-            for b in o.weg_hart:
-                trifft, warten = self._bedingt(b, jetzt)
+        weg_grund = None
+        for b in o.weg_hart:
+            trifft, warten = self._bedingt(b, jetzt)
+            frueher(warten)
+            if trifft:
+                weg_grund = b.name
+                break
+        weg: list[OrtBeitrag] | None = None
+        weg_bekannt = False
+        if o.weg_gewogen:
+            weg = []
+            for b in o.weg_gewogen:
+                p, warten = self.wert(b.quelle, b.bedingung, jetzt)
                 frueher(warten)
-                if trifft:
-                    weg_grund = b.name
-                    break
-            weg: list[OrtBeitrag] | None = None
-            weg_bekannt = False
-            if o.weg_gewogen:
-                weg = []
-                for b in o.weg_gewogen:
-                    trifft, warten = self._bedingt(b, jetzt)
-                    frueher(warten)
-                    weg_bekannt = weg_bekannt or trifft is not None
-                    if trifft:
-                        weg.append(OrtBeitrag(b.name, b.punkte or 0.0))
-            hinweise: dict[str, list[OrtBeitrag]] = {}
-            for h in self.regelwerk.orthinweise_fuer(o.id):
-                trifft, warten = pruefe_bedingung(h.bedingung, self.hass.states.get(h.quelle), jetzt)
+                weg_bekannt = weg_bekannt or p is not None
+                if p is not None and p > 0.5:
+                    weg.append(OrtBeitrag(b.name, kantenbeitrag(p, b.punkte or 0.0)))
+        hinweise: dict[str, list[OrtBeitrag]] = {}
+        gruppen: dict[str, list[str | None]] = {}
+        for h in self.regelwerk.orthinweise_fuer(o.id):
+            p, warten = self.wert(h.quelle, h.bedingung, jetzt)
+            frueher(warten)
+            trifft: bool | None = None if p is None else p > 0.5
+            for b in h.auch:
+                zusatz, warten = self._bedingt(b, jetzt)
                 frueher(warten)
-                for b in h.auch:
-                    zusatz, warten = self._bedingt(b, jetzt)
-                    frueher(warten)
-                    trifft = trifft and zusatz
-                if trifft:
-                    hinweise.setdefault(h.raum, []).append(OrtBeitrag(h.name, h.punkte))
-            besetzt: dict[str, float] = {}
-            if o.ausschluss and not any(self._bedingt(b, jetzt)[0] for b in o.ausschluss_ausser):
-                for andere in o.ausschluss:
-                    a = self.orte.get(andere)
-                    if a and a.antwort in belegt:
-                        sicher = a.ergebnis.sicherheit(a.antwort)
-                        if sicher >= o.gewichte.ausschluss_ab:
-                            besetzt[a.antwort] = sicher
-            e = rechne_ort(
-                lage,
-                hinweise,
-                stand.gedaechtnis,
-                jetzt,
-                o.halbwertszeit_s,
-                weg_grund,
-                besetzt,
-                gewichte=o.gewichte,
-                weg=weg,
-                weg_bekannt=weg_bekannt,
-            )
-            stand.ergebnis = e
-            gewechselt = stand.zustand.aktualisiere(
-                e, jetzt, 0.0 if start else o.mindestdauer_s, o.gewichte.wechsel_abstand
-            )
-            frueher(stand.zustand.faellig_in(jetzt, o.mindestdauer_s))
-            a = stand.antwort
-            g = stand.gedaechtnis
-            if a == ORT_WEG:
-                stand.gedaechtnis = Gedaechtnis()
-            elif a in belegt and (gewechselt or g.raum is None or (g.raum == a and belegt[a])):
-                # neu hier oder hier gesehen: frisch merken, eine Bestätigung nicht abschwächen.
-                # Zeigt das Gedächtnis schon woanders hin (gemeldeter Raumwechsel), nicht zurücksetzen.
-                rest = g.wert(jetzt, o.halbwertszeit_s) if g.raum == a else 0.0
-                g.merke(a, jetzt, max(o.gewichte.gedaechtnis, rest))
-            async_dispatcher_send(self.hass, SIGNAL_FRAGE.format(o.id))
-        self._plane("ort", naechste, self.async_orte_neu_rechnen)
+                trifft = trifft and zusatz
+            if trifft:
+                hinweise.setdefault(h.raum, []).append(OrtBeitrag(h.name, kantenbeitrag(p, h.punkte)))
+                gruppen.setdefault(h.raum, []).append(h.gruppe)
+        for raum, liste in hinweise.items():
+            zaehlt = staerkste_je_gruppe([(g, b.punkte) for g, b in zip(gruppen[raum], liste, strict=True)])
+            hinweise[raum] = [b for b, z in zip(liste, zaehlt, strict=True) if z]
+        besetzt: dict[str, float] = {}
+        if o.ausschluss and not any(self._bedingt(b, jetzt)[0] for b in o.ausschluss_ausser):
+            for andere in o.ausschluss:
+                a = self.orte.get(andere)
+                if a and a.antwort in belegt:
+                    sicher = a.ergebnis.sicherheit(a.antwort)
+                    if sicher >= o.gewichte.ausschluss_ab:
+                        besetzt[a.antwort] = sicher
+        e = rechne_ort(
+            lage,
+            hinweise,
+            stand.gedaechtnis,
+            jetzt,
+            o.halbwertszeit_s,
+            weg_grund,
+            besetzt,
+            gewichte=o.gewichte,
+            weg=weg,
+            weg_bekannt=weg_bekannt,
+        )
+        stand.ergebnis = e
+        gewechselt = stand.zustand.aktualisiere(
+            e, jetzt, 0.0 if start else o.mindestdauer_s, o.gewichte.wechsel_abstand
+        )
+        frueher(stand.zustand.faellig_in(jetzt, o.mindestdauer_s))
+        a = stand.antwort
+        g = stand.gedaechtnis
+        if a == ORT_WEG:
+            stand.gedaechtnis = Gedaechtnis()
+        elif a in belegt and (gewechselt or g.raum is None or (g.raum == a and belegt[a])):
+            # neu hier oder hier gesehen: frisch merken, eine Bestätigung nicht abschwächen.
+            # Zeigt das Gedächtnis schon woanders hin (gemeldeter Raumwechsel), nicht zurücksetzen.
+            rest = g.wert(jetzt, o.halbwertszeit_s) if g.raum == a else 0.0
+            g.merke(a, jetzt, max(o.gewichte.gedaechtnis, rest))
+        return naechste
 
     def ort_wiederherstellen(self, ortsfrage_id: str, raum: str, zeit: datetime) -> None:
         """Nach einem Neustart: der zuletzt angezeigte Raum ist das Gedächtnis."""
@@ -376,30 +485,12 @@ class HomeBrainKern:
         beitraege: list[Beitrag] = []
         naechste: float | None = None
         for h in self.regelwerk.hinweise_fuer(frage.id):
-            trifft, warten = pruefe_bedingung(h.bedingung, self.hass.states.get(h.quelle), jetzt)
-            beitraege.append(Beitrag(h, trifft, h.punkte if trifft else 0.0))
+            p, warten = self.wert(h.quelle, h.bedingung, jetzt)
+            trifft = None if p is None else p >= 0.5
+            beitraege.append(Beitrag(h, trifft, kantenbeitrag(p, h.punkte, h.punkte_nein)))
             if warten is not None:
                 naechste = warten if naechste is None else min(naechste, warten)
         return rechne(frage, beitraege), naechste
-
-    @callback
-    def async_neu_rechnen(self, frage_id: str) -> None:
-        stand = self.stand.get(frage_id)
-        if stand is None:
-            return
-        start = time.perf_counter()
-        jetzt = dt_util.utcnow()
-        ergebnis, naechste = self._rechne(stand.frage, jetzt)
-        stand.ergebnis = ergebnis
-        stand.zustand.aktualisiere(stand.frage, ergebnis, jetzt)
-        faellig = stand.zustand.faellig_in(stand.frage, jetzt)
-        if faellig is not None:
-            naechste = faellig if naechste is None else min(naechste, faellig)
-        self._plane(frage_id, naechste, lambda: self.async_neu_rechnen(frage_id))
-        self.rechenzeit_ms = (time.perf_counter() - start) * 1000
-        self._rechenzeit_max_ms = max(self._rechenzeit_max_ms, self.rechenzeit_ms)
-        self.rechnungen += 1
-        async_dispatcher_send(self.hass, SIGNAL_FRAGE.format(frage_id))
 
     def rechenzeit_abholen(self) -> float:
         """Längste Rechenzeit seit dem letzten Abholen (für den Diagnose-Sensor)."""
@@ -423,7 +514,14 @@ class HomeBrainKern:
         self._timer[schluessel] = async_call_later(self.hass, timedelta(seconds=sekunden + 0.05), _faellig)
 
     def antwort(self, frage_id: str) -> dict[str, Any] | None:
-        """Für den Dienst homebrain.frage und den Befehl „Warum?“."""
+        """Für den Dienst homebrain.frage und den Befehl „Warum?“ (auch für Merkmale)."""
+        if (m := self.merkmale.get(frage_id)) is not None and frage_id not in self.stand:
+            return {
+                "merkmal": frage_id,
+                "name": m.merkmal.name,
+                "antwort": {True: "on", False: "off"}.get(m.wert, "unknown"),  # type: ignore[arg-type]
+                "grund": m.grund,
+            }
         if ort := self.orte.get(frage_id):
             return {"frage": frage_id, "name": ort.frage.name, "antwort": ort.antwort} | ort.attribute()
         stand = self.stand.get(frage_id)

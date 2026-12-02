@@ -3,7 +3,7 @@
 Weltmodell des Hauses als Home-Assistant-Integration (`custom_components/homebrain`, Anzeigename **HomeBrain**, großes H und B). Beantwortet Fragen mit Ja/Nein, Sicherheit und Grund. **Schaltet nie etwas.** Besitzer ist kein Entwickler: Deutsch, einfache Sprache.
 
 ## Stand
-0.4.0 (Zweig `phase-4-gewichte`): alle Gewichte im Regelwerk, „weg“ gewogen, Attribut-Bedingungen, Schema und Sensorkatalog. Davor 0.3.0: Regelwerk, Rechenkern, Binärsensoren, Ortsfragen (`ort.py`), Dienst `homebrain.frage`, WebSocket-Befehle, Diagnose. Nur simuliert getestet.
+0.5.0 (Zweig `phase-5-netz`, baut auf `phase-4-gewichte`): Schlussnetz Stufe 1 (Merkmale, Verweise `merkmal.`/`schluss.`, gewichtete Kanten mit `punkte_nein`, Gruppen, Rechnung in Netz-Reihenfolge). 0.4.0: alle Gewichte im Regelwerk, „weg“ gewogen, Attribut-Bedingungen, Schema und Sensorkatalog. Davor 0.3.0: Regelwerk, Rechenkern, Binärsensoren, Ortsfragen (`ort.py`), Dienst `homebrain.frage`, WebSocket-Befehle, Diagnose. Nur simuliert getestet.
 
 ## Regeln
 - Skill `ha-erweiterung` gilt: nie gegen die echte Installation entwickeln oder testen; keine Geheimnisse, keine persönlichen Daten, keine echten Entitätsnamen im Repo (auch nicht in Tests); kein Pull Request ohne Auftrag; auf Zweigen arbeiten, CI grün, dann Fast-Forward nach `main`.
@@ -19,6 +19,7 @@ Weltmodell des Hauses als Home-Assistant-Integration (`custom_components/homebra
 | `engine.py` | Rechnung ohne HA: Punkte → Wahrscheinlichkeit, Hysterese, Mindestdauer, Sicherheit, Grund |
 | `core.py` | `HomeBrainKern`: Quellen abonnieren, neu rechnen, Zeitgeber für „seit mindestens“/Mindestdauer |
 | `binary_sensor.py` | eine Entität je Frage |
+| `netz.py` | Merkmale mit Gedächtnis (Nachwirkung, k von n, Zähler), rein |
 | `ort.py` | Ortsfragen ohne HA: Punkte je Raum, Gedächtnis, Ausschluss, Hysterese |
 | `sensor.py` | Ortsfrage-Sensoren, Diagnose (Rechenzeit, Version) |
 | `entity.py` | Geräte je Bereich |

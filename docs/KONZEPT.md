@@ -15,6 +15,14 @@ Eine Stelle, die alle Hinweise zusammenführt und Fragen über das Haus mit Ja/N
 ## Grundsatz (ab 0.4)
 Der Code kennt nur allgemeine Bausteine (Punkte addieren, Softmax, Gedächtnis, Hysterese). **Alles Hausspezifische und jedes Gewicht steht im Regelwerk**; `const.py` enthält nur Vorgaben, Grenzen und technische Takte. So kann ein Regelwerk von Hand, über eine Oberfläche oder als KI-Vorschlag (Format: `homebrain/schema`, Quellen: `homebrain/katalog`) entstehen, ohne den Code zu ändern.
 
+## Schlussnetz (ab 0.5)
+Merkmale, Fragen und Ortsfragen sind **Knoten**; jede Quelle ist eine **gewichtete Kante** von einer Entität oder einem anderen Knoten (`merkmal.<id>`, `schluss.<id>`).
+- Kantenbeitrag: `deutlichkeit × punkte` (Quelle trifft zu) bzw. `deutlichkeit × punkte_nein` (trifft nicht zu), `deutlichkeit = |2p − 1|`. Entitäten und Merkmale haben p = 0 oder 1, Schlüsse ihre Wahrscheinlichkeit. „Weiß nicht“ zählt nie.
+- Gruppen: je Gruppe nur der betragsmäßig stärkste Beitrag.
+- Merkmale: `bedingung` (+`nachwirkung_s`), `mindestens` (k von n in `innerhalb_s`), `zaehler` (n-mal in `innerhalb_s`). Gedächtnis nur im Speicher.
+- Reihenfolge: topologisch, bei Gleichstand Merkmale, Fragen, Ortsfragen in Listenreihenfolge; Kreise lehnt `validate()` ab.
+- Geplant: Muster (Abläufe mit Schritten und Zeitfenstern, 0.6), Zustände mit erlaubten Wegen und verborgenen Ursachen (0.7), Lernen der Gewichte und Wege (0.8).
+
 ## Ortsfragen: Rechnung
 - Harte Weg-Bedingung trifft zu → „weg“. Sonst Punkte je Raum: belegt/frei, Hinweise, Gedächtnis, Nachbar, Ausschluss.
 - Gewogene Weg-Hinweise: „weg“ tritt wie ein Raum an (`weg_grundwert` + Punkte).
@@ -27,6 +35,7 @@ Der Code kennt nur allgemeine Bausteine (Punkte addieren, Softmax, Gedächtnis, 
 - `ortsfragen[]`: `id`, `name`, `art` (`person` | `tier`), `beschreibung`, `weg[]` und `ausschluss_ausser[]` (je `name`, `quelle`, `bedingung`; bei `weg` optional `punkte`: ohne = hart, mit = gewogen), `ausschluss[]` (frühere Ortsfragen), `halbwertszeit_s` (60–86400, Standard 1800), `mindestdauer_s`, `aktiv`, `gewichte` (ab 0.4: alle Grundgewichte, Vorgaben und Grenzen in `const.py`).
 - `raumwechsel[]` (ab 0.2.1): Ereignis-Entitäten mit den Attributen `von_id`, `nach_id` (Raum-Kennungen).
 - `orthinweise[]`: `id`, `ortsfrage`, `raum`, `name`, `quelle`, `bedingung`, `punkte`, `aktiv`, `herkunft`, `auch[]` (ab 0.2.2: Zusatzbedingungen, alle müssen zutreffen).
+- `merkmale[]` (ab 0.5): `id`, `name`, `art` (`bedingung` | `mindestens` | `zaehler`), `quelle`, `bedingung`, `teile[]`, `anzahl`, `innerhalb_s`, `nachwirkung_s`, `aktiv`, `herkunft`. Hinweise und Ort-Hinweise ab 0.5 zusätzlich `gruppe`, Hinweise `punkte_nein`; `bedingung` ist ohne Angabe „ist on“.
 - `version` steigt bei jedem Speichern; `geaendert_von`, `grund`.
 - Geprüft wird beim Speichern (Kennungen, Bezüge, Grenzen in `const.py`).
 

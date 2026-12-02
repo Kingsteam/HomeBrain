@@ -21,6 +21,28 @@ def wahrscheinlichkeit(punkte: float) -> float:
     return 1.0 / (1.0 + math.exp(-punkte))
 
 
+def kantenbeitrag(p: float | None, punkte: float, punkte_nein: float = 0.0) -> float:
+    """Was eine gewichtete Kante beiträgt.
+
+    `p` ist, wie sicher die Quelle zutrifft (0-1; Entitäten und Merkmale 0 oder 1,
+    Schlüsse ihre Wahrscheinlichkeit). Bei p = 1 zählt `punkte`, bei p = 0
+    `punkte_nein`, dazwischen anteilig nach Deutlichkeit; bei 50 % zählt nichts.
+    """
+    if p is None:
+        return 0.0
+    deutlich = abs(2.0 * p - 1.0)
+    return deutlich * (punkte if p >= 0.5 else punkte_nein)
+
+
+def staerkste_je_gruppe(werte: list[tuple[str | None, float]]) -> list[bool]:
+    """Welche Beiträge zählen: ohne Gruppe alle, je Gruppe nur der betragsmäßig stärkste."""
+    beste: dict[str, int] = {}
+    for i, (gruppe, punkte) in enumerate(werte):
+        if gruppe is not None and (gruppe not in beste or abs(punkte) > abs(werte[beste[gruppe]][1])):
+            beste[gruppe] = i
+    return [g is None or beste[g] == i for i, (g, _) in enumerate(werte)]
+
+
 @dataclass
 class Beitrag:
     """Ein Hinweis und was er gerade beiträgt."""
@@ -28,6 +50,7 @@ class Beitrag:
     hinweis: Hinweis
     trifft_zu: bool | None  # None = weiß nicht (Quelle nicht verfügbar)
     punkte: float  # 0, wenn er nicht zutrifft oder unbekannt ist
+    gezaehlt: bool = True  # False: ein stärkerer Hinweis seiner Gruppe zählt statt ihm
 
 
 @dataclass
@@ -47,7 +70,7 @@ class Ergebnis:
             if fehlend:
                 text += ": " + ", ".join(fehlend[:3]) + " nicht verfügbar"
             return text
-        zaehlen = [b for b in self.beitraege if b.punkte]
+        zaehlen = [b for b in self.beitraege if b.punkte and b.gezaehlt]
         zaehlen.sort(key=lambda b: b.punkte if antwort else -b.punkte, reverse=True)
         teile = [f"{b.hinweis.name} ({b.punkte:+g})" for b in zaehlen[:3]]
         if not teile:
@@ -56,8 +79,12 @@ class Ergebnis:
 
 
 def rechne(frage: Frage, beitraege: list[Beitrag]) -> Ergebnis:
-    """Startwert plus Punkte aller zutreffenden Hinweise."""
-    punkte = frage.startwert + sum(b.punkte for b in beitraege)
+    """Startwert plus Punkte aller zutreffenden Hinweise (je Gruppe nur der stärkste)."""
+    for b, zaehlt in zip(
+        beitraege, staerkste_je_gruppe([(b.hinweis.gruppe, b.punkte) for b in beitraege]), strict=True
+    ):
+        b.gezaehlt = zaehlt
+    punkte = frage.startwert + sum(b.punkte for b in beitraege if b.gezaehlt)
     bekannt = sum(1 for b in beitraege if b.trifft_zu is not None)
     daten_ok = bekannt >= frage.mindest_hinweise
     return Ergebnis(

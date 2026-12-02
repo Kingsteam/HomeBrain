@@ -15,9 +15,12 @@ from .const import (
     BEDINGUNGEN,
     MAX_FRAGEN,
     MAX_HINWEISE,
+    MAX_MERKMALE,
     MAX_ORTSFRAGEN,
     MAX_RAEUME,
+    MERKMAL_ARTEN,
     MINDESTDAUER_MAX_S,
+    NACHWIRKUNG_MAX_S,
     ORT_ARTEN,
     ORT_GEWICHTE,
     ORT_GEWICHTE_GRENZEN,
@@ -26,10 +29,27 @@ from .const import (
     PUNKTE_MAX,
     PUNKTE_MIN,
     SEIT_MINDESTENS_MAX_S,
+    VERWEIS_MERKMAL,
+    VERWEIS_SCHLUSS,
 )
 
 _ID = re.compile(r"^[a-z0-9][a-z0-9_]{0,48}[a-z0-9]$")
 _ENTITY = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+_STANDARD_BEDINGUNG: dict[str, Any] = {"art": "zustand_ist", "wert": "on"}
+_JA_NEIN = ("on", "off")
+
+
+def verweis(quelle: str) -> tuple[str, str]:
+    """Worauf eine Quelle zeigt: („entitaet“, entity_id), („merkmal“, id) oder („schluss“, id)."""
+    domaene, _, rest = quelle.partition(".")
+    if domaene in (VERWEIS_MERKMAL, VERWEIS_SCHLUSS):
+        return domaene, rest
+    return "entitaet", quelle
+
+
+def _bedingung(data: dict[str, Any]) -> Bedingung:
+    """Ohne Angabe gilt „ist an“ (praktisch für Verweise auf Merkmale und Schlüsse)."""
+    return Bedingung.from_dict(data.get("bedingung") or _STANDARD_BEDINGUNG)
 
 
 @dataclass
@@ -98,6 +118,10 @@ class Hinweis:
     aktiv: bool = True
     lernbar: bool = False
     herkunft: str = "von Hand"
+    # Kantengewicht, wenn die Quelle NICHT zutrifft (0 = zählt dann nicht)
+    punkte_nein: float = 0.0
+    # Hinweise derselben Gruppe messen dasselbe: es zählt nur der stärkste
+    gruppe: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Hinweis:
@@ -106,11 +130,13 @@ class Hinweis:
             frage=str(data["frage"]),
             name=str(data.get("name") or data["id"]),
             quelle=str(data["quelle"]),
-            bedingung=Bedingung.from_dict(data["bedingung"]),
+            bedingung=_bedingung(data),
             punkte=float(data["punkte"]),
             aktiv=bool(data.get("aktiv", True)),
             lernbar=bool(data.get("lernbar", False)),
             herkunft=str(data.get("herkunft", "von Hand")),
+            punkte_nein=float(data.get("punkte_nein", 0.0)),
+            gruppe=str(data["gruppe"]) if data.get("gruppe") else None,
         )
 
 
@@ -155,7 +181,7 @@ class Bedingt:
         return cls(
             name=str(data.get("name") or data["quelle"]),
             quelle=str(data["quelle"]),
-            bedingung=Bedingung.from_dict(data["bedingung"]),
+            bedingung=_bedingung(data),
             punkte=None if punkte is None else float(punkte),
         )
 
@@ -241,6 +267,7 @@ class OrtHinweis:
     herkunft: str = "von Hand"
     # Zusatzbedingungen: der Hinweis zählt nur, wenn alle zutreffen (z. B. „Person A im Bett“)
     auch: list[Bedingt] = field(default_factory=list)
+    gruppe: str | None = None  # je Raum zählt aus einer Gruppe nur der stärkste
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> OrtHinweis:
@@ -250,11 +277,55 @@ class OrtHinweis:
             raum=str(data["raum"]),
             name=str(data.get("name") or data["id"]),
             quelle=str(data["quelle"]),
-            bedingung=Bedingung.from_dict(data["bedingung"]),
+            bedingung=_bedingung(data),
             punkte=float(data["punkte"]),
             aktiv=bool(data.get("aktiv", True)),
             herkunft=str(data.get("herkunft", "von Hand")),
             auch=[Bedingt.from_dict(b) for b in data.get("auch", [])],
+            gruppe=str(data["gruppe"]) if data.get("gruppe") else None,
+        )
+
+
+@dataclass
+class Merkmal:
+    """Ein benanntes Zwischensignal (Ja/Nein), das andere Knoten als Quelle nutzen.
+
+    Arten:
+    - bedingung: Quelle + Bedingung; mit nachwirkung_s bleibt es so lange wahr,
+      nachdem die Bedingung endete („Tür war in den letzten 2 Minuten offen“).
+    - mindestens: von den Teilen treffen mindestens `anzahl` zu; ein Teil zählt
+      noch innerhalb_s Sekunden, nachdem er zutraf („2 von 3 in 3 Minuten“).
+    - zaehler: die Bedingung wurde innerhalb_s Sekunden mindestens `anzahl` Mal wahr.
+    """
+
+    id: str
+    name: str
+    art: str = "bedingung"
+    beschreibung: str = ""
+    quelle: str = ""
+    bedingung: Bedingung = field(default_factory=lambda: Bedingung.from_dict(_STANDARD_BEDINGUNG))
+    teile: list[Bedingt] = field(default_factory=list)
+    anzahl: int = 1
+    innerhalb_s: float = 0.0
+    nachwirkung_s: float = 0.0
+    aktiv: bool = True
+    herkunft: str = "von Hand"
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Merkmal:
+        return cls(
+            id=str(data["id"]),
+            name=str(data.get("name") or data["id"]),
+            art=str(data.get("art", "bedingung")),
+            beschreibung=str(data.get("beschreibung", "")),
+            quelle=str(data.get("quelle", "")),
+            bedingung=_bedingung(data),
+            teile=[Bedingt.from_dict(b) for b in data.get("teile", [])],
+            anzahl=int(data.get("anzahl", 1)),
+            innerhalb_s=float(data.get("innerhalb_s", 0.0)),
+            nachwirkung_s=float(data.get("nachwirkung_s", 0.0)),
+            aktiv=bool(data.get("aktiv", True)),
+            herkunft=str(data.get("herkunft", "von Hand")),
         )
 
 
@@ -268,6 +339,7 @@ class Regelwerk:
     raeume: list[Raum] = field(default_factory=list)
     ortsfragen: list[Ortsfrage] = field(default_factory=list)
     orthinweise: list[OrtHinweis] = field(default_factory=list)
+    merkmale: list[Merkmal] = field(default_factory=list)
     # Ereignis-Entitäten mit Attributen von_id/nach_id: „jemand ging von A nach B“
     raumwechsel: list[str] = field(default_factory=list)
     geaendert_von: str = ""
@@ -282,6 +354,7 @@ class Regelwerk:
             raeume=[Raum.from_dict(r) for r in data.get("raeume", [])],
             ortsfragen=[Ortsfrage.from_dict(o) for o in data.get("ortsfragen", [])],
             orthinweise=[OrtHinweis.from_dict(h) for h in data.get("orthinweise", [])],
+            merkmale=[Merkmal.from_dict(m) for m in data.get("merkmale", [])],
             raumwechsel=[str(r) for r in data.get("raumwechsel", [])],
             geaendert_von=str(data.get("geaendert_von", "")),
             grund=str(data.get("grund", "")),
@@ -293,8 +366,74 @@ class Regelwerk:
     def orthinweise_fuer(self, ortsfrage_id: str) -> list[OrtHinweis]:
         return [h for h in self.orthinweise if h.ortsfrage == ortsfrage_id and h.aktiv]
 
+    def merkmal(self, merkmal_id: str) -> Merkmal | None:
+        return next((m for m in self.merkmale if m.id == merkmal_id), None)
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+    def kanten(self) -> list[tuple[tuple[str, str], str, str, Bedingung]]:
+        """Alle Verbindungen ins Netz: (Knoten, Klartext-Ort, Quelle, Bedingung)."""
+        k: list[tuple[tuple[str, str], str, str, Bedingung]] = []
+        for h in self.hinweise:
+            k.append((("frage", h.frage), f"Hinweis {h.id!r}", h.quelle, h.bedingung))
+        for o in self.ortsfragen:
+            for b in [*o.weg, *o.ausschluss_ausser]:
+                k.append((("ortsfrage", o.id), f"Ortsfrage {o.id!r}", b.quelle, b.bedingung))
+        for h in self.orthinweise:
+            k.append((("ortsfrage", h.ortsfrage), f"Ort-Hinweis {h.id!r}", h.quelle, h.bedingung))
+            for b in h.auch:
+                k.append((("ortsfrage", h.ortsfrage), f"Ort-Hinweis {h.id!r} (auch)", b.quelle, b.bedingung))
+        for m in self.merkmale:
+            if m.art == "mindestens":
+                for b in m.teile:
+                    k.append((("merkmal", m.id), f"Merkmal {m.id!r}", b.quelle, b.bedingung))
+            else:
+                k.append((("merkmal", m.id), f"Merkmal {m.id!r}", m.quelle, m.bedingung))
+        return k
+
+    def _ziel(self, quelle: str) -> tuple[str, str] | None:
+        """Knoten, auf den eine Quelle zeigt (None bei Entitäten oder Unbekanntem)."""
+        art, ziel = verweis(quelle)
+        if art == VERWEIS_MERKMAL and self.merkmal(ziel):
+            return ("merkmal", ziel)
+        if art == VERWEIS_SCHLUSS:
+            if self.frage(ziel):
+                return ("frage", ziel)
+            if self.ortsfrage(ziel):
+                return ("ortsfrage", ziel)
+        return None
+
+    def reihenfolge(self) -> tuple[list[tuple[str, str]], list[str]]:
+        """Rechenreihenfolge des Netzes: jeder Knoten nach seinen Quellen.
+
+        Bei Gleichstand bleibt die Reihenfolge der Listen (Merkmale, Fragen,
+        Ortsfragen). Gibt (Reihenfolge, Fehler) zurück; ein Fehler heißt Kreis.
+        """
+        knoten = (
+            [("merkmal", m.id) for m in self.merkmale]
+            + [("frage", f.id) for f in self.fragen]
+            + [("ortsfrage", o.id) for o in self.ortsfragen]
+        )
+        abh: dict[tuple[str, str], set[tuple[str, str]]] = {n: set() for n in knoten}
+        for n, _wo, quelle, _b in self.kanten():
+            ziel = self._ziel(quelle)
+            if ziel is not None and n in abh:
+                abh[n].add(ziel)
+        for o in self.ortsfragen:
+            abh[("ortsfrage", o.id)] |= {("ortsfrage", a) for a in o.ausschluss if self.ortsfrage(a)}
+        fertig: list[tuple[str, str]] = []
+        erledigt: set[tuple[str, str]] = set()
+        rest = list(dict.fromkeys(knoten))
+        while rest:
+            bereit = next((n for n in rest if abh[n] <= erledigt), None)
+            if bereit is None:
+                kreis = ", ".join(f"{a} {i}" for a, i in rest)
+                return fertig, [f"Kreis im Netz (ein Knoten hängt über Umwege von sich selbst ab): {kreis}"]
+            fertig.append(bereit)
+            erledigt.add(bereit)
+            rest.remove(bereit)
+        return fertig, []
 
     def frage(self, frage_id: str) -> Frage | None:
         return next((f for f in self.fragen if f.id == frage_id), None)
@@ -346,7 +485,67 @@ class Regelwerk:
                 fehler.append(f"Hinweis {h.id!r}: seit_mindestens_s außerhalb 0-{SEIT_MINDESTENS_MAX_S}")
             if not PUNKTE_MIN <= h.punkte <= PUNKTE_MAX:
                 fehler.append(f"Hinweis {h.id!r}: punkte außerhalb {PUNKTE_MIN}-{PUNKTE_MAX}")
+        for h in self.hinweise:
+            if not PUNKTE_MIN <= h.punkte_nein <= PUNKTE_MAX:
+                fehler.append(f"Hinweis {h.id!r}: punkte_nein außerhalb {PUNKTE_MIN}-{PUNKTE_MAX}")
         fehler.extend(self._validate_orte(ids, hids))
+        fehler.extend(self._validate_netz())
+        return fehler
+
+    def _validate_netz(self) -> list[str]:
+        """Merkmale, Verweise auf andere Knoten und Kreise."""
+        fehler: list[str] = []
+        if len(self.merkmale) > MAX_MERKMALE:
+            fehler.append(f"Zu viele Merkmale ({len(self.merkmale)} > {MAX_MERKMALE})")
+        mids: set[str] = set()
+        for m in self.merkmale:
+            wo = f"Merkmal {m.id!r}"
+            if not _ID.match(m.id):
+                fehler.append(f"{wo}: Kennung nur a-z, 0-9, _ (2-50 Zeichen)")
+            if m.id in mids:
+                fehler.append(f"{wo}: Kennung doppelt")
+            mids.add(m.id)
+            if m.art not in MERKMAL_ARTEN:
+                fehler.append(f"{wo}: art muss {', '.join(MERKMAL_ARTEN)} sein")
+                continue
+            if m.art == "mindestens":
+                if not m.teile:
+                    fehler.append(f"{wo}: braucht Teile")
+                elif not 1 <= m.anzahl <= len(m.teile):
+                    fehler.append(f"{wo}: anzahl muss zwischen 1 und {len(m.teile)} liegen")
+                for b in m.teile:
+                    fehler.extend(_pruefe_bedingt(wo, b))
+            else:
+                if not m.quelle:
+                    fehler.append(f"{wo}: braucht eine Quelle")
+                else:
+                    fehler.extend(_pruefe_bedingt(wo, Bedingt(m.name, m.quelle, m.bedingung)))
+                if m.art == "zaehler" and (m.anzahl < 1 or m.innerhalb_s <= 0):
+                    fehler.append(f"{wo}: Zähler braucht anzahl >= 1 und ein Zeitfenster innerhalb_s")
+            for feld in ("innerhalb_s", "nachwirkung_s"):
+                if not 0 <= getattr(m, feld) <= NACHWIRKUNG_MAX_S:
+                    fehler.append(f"{wo}: {feld} außerhalb 0-{NACHWIRKUNG_MAX_S}")
+        raeume = {r.id for r in self.raeume} | {ORT_WEG, ORT_UNBEKANNT}
+        for _n, wo, quelle, b in self.kanten():
+            art, ziel = verweis(quelle)
+            if art == "entitaet":
+                continue
+            if b.seit_mindestens_s:
+                fehler.append(f"{wo}: seit_mindestens_s gilt nur für Entitäten, nicht für {quelle!r}")
+            if art == VERWEIS_MERKMAL:
+                if not self.merkmal(ziel):
+                    fehler.append(f"{wo}: Merkmal {ziel!r} gibt es nicht")
+                elif b.art not in ("zustand_ist", "zustand_nicht") or str(b.wert) not in _JA_NEIN:
+                    fehler.append(f"{wo}: ein Merkmal ist an oder aus (zustand_ist/zustand_nicht on/off)")
+            elif self.frage(ziel):
+                if b.art in ("zustand_ist", "zustand_nicht") and str(b.wert) not in _JA_NEIN:
+                    fehler.append(f"{wo}: eine Frage ist on/off (oder Prozent mit zahl_ueber/zahl_unter)")
+            elif self.ortsfrage(ziel):
+                if b.art not in ("zustand_ist", "zustand_nicht") or str(b.wert) not in raeume:
+                    fehler.append(f"{wo}: bei einer Ortsfrage zustand_ist/zustand_nicht mit Raum oder weg")
+            else:
+                fehler.append(f"{wo}: Schluss {ziel!r} gibt es nicht (Frage oder Ortsfrage)")
+        fehler.extend(self.reihenfolge()[1])
         return fehler
 
     def _validate_orte(self, frage_ids: set[str], hinweis_ids: set[str]) -> list[str]:
@@ -433,7 +632,11 @@ class Regelwerk:
         q |= set(self.raumwechsel)
         for o in self.ortsfragen:
             q |= {b.quelle for b in [*o.weg, *o.ausschluss_ausser]}
-        return q
+        for m in self.merkmale:
+            if m.aktiv:
+                q |= {m.quelle} if m.quelle else set()
+                q |= {b.quelle for b in m.teile}
+        return {x for x in q if verweis(x)[0] == "entitaet"}
 
 
 def _pruefe_bedingt(wo: str, b: Bedingt) -> list[str]:

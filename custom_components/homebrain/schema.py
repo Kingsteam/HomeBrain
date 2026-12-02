@@ -13,7 +13,9 @@ from typing import Any
 
 from .const import (
     BEDINGUNGEN,
+    MERKMAL_ARTEN,
     MINDESTDAUER_MAX_S,
+    NACHWIRKUNG_MAX_S,
     ORT_ARTEN,
     ORT_GEWICHTE,
     ORT_GEWICHTE_GRENZEN,
@@ -22,10 +24,19 @@ from .const import (
     SEIT_MINDESTENS_MAX_S,
 )
 
-SCHEMA_ID = "homebrain-regelwerk/2"
+SCHEMA_ID = "homebrain-regelwerk/3"
 
 _KENNUNG = {"type": "string", "pattern": "^[a-z0-9][a-z0-9_]{0,48}[a-z0-9]$"}
-_ENTITAET = {"type": "string", "pattern": "^[a-z_]+\\.[a-z0-9_]+$", "description": "Quelle (Entität)"}
+_ENTITAET = {
+    "type": "string",
+    "pattern": "^[a-z_]+\\.[a-z0-9_]+$",
+    "description": "Quelle: Entität, „merkmal.<id>“ (Ja/Nein) oder „schluss.<frage|ortsfrage>“ "
+    "(Wahrscheinlichkeit; bei Ortsfragen Raum als Wert der Bedingung)",
+}
+_GRUPPE = {
+    "type": ["string", "null"],
+    "description": "Hinweise einer Gruppe messen dasselbe: nur der stärkste zählt",
+}
 _PUNKTE = {"type": "number", "minimum": PUNKTE_MIN, "maximum": PUNKTE_MAX}
 
 
@@ -67,7 +78,7 @@ def _bedingt(mit_punkten: bool) -> dict[str, Any]:
         )
     return {
         "type": "object",
-        "required": ["quelle", "bedingung"],
+        "required": ["quelle"],
         "additionalProperties": False,
         "properties": props,
     }
@@ -99,7 +110,7 @@ def regelwerk_schema() -> dict[str, Any]:
     }
     hinweis = {
         "type": "object",
-        "required": ["id", "frage", "quelle", "bedingung", "punkte"],
+        "required": ["id", "frage", "quelle", "punkte"],
         "additionalProperties": False,
         "properties": {
             "id": _KENNUNG,
@@ -107,7 +118,13 @@ def regelwerk_schema() -> dict[str, Any]:
             "name": {"type": "string"},
             "quelle": _ENTITAET,
             "bedingung": _bedingung(),
-            "punkte": _txt("Gewicht: positiv spricht für Ja, negativ für Nein", **_PUNKTE),
+            "punkte": _txt(
+                "Kantengewicht, wenn die Quelle zutrifft: positiv spricht für Ja, negativ für Nein. "
+                "Bei einem Schluss anteilig nach dessen Deutlichkeit",
+                **_PUNKTE,
+            ),
+            "punkte_nein": _txt("Kantengewicht, wenn die Quelle nicht zutrifft (Vorgabe 0)", **_PUNKTE),
+            "gruppe": _GRUPPE,
             "aktiv": {"type": "boolean"},
             "lernbar": {"type": "boolean"},
             "herkunft": _txt("wer den Hinweis vorgeschlagen hat (z. B. „von Hand“, „KI“)", type="string"),
@@ -150,7 +167,7 @@ def regelwerk_schema() -> dict[str, Any]:
     }
     orthinweis = {
         "type": "object",
-        "required": ["id", "ortsfrage", "raum", "quelle", "bedingung", "punkte"],
+        "required": ["id", "ortsfrage", "raum", "quelle", "punkte"],
         "additionalProperties": False,
         "properties": {
             "id": _KENNUNG,
@@ -163,6 +180,31 @@ def regelwerk_schema() -> dict[str, Any]:
             "aktiv": {"type": "boolean"},
             "herkunft": {"type": "string"},
             "auch": _txt("zählt nur, wenn alle zutreffen", type="array", items=_bedingt(mit_punkten=False)),
+            "gruppe": _GRUPPE,
+        },
+    }
+    zeit = {"type": "number", "minimum": 0, "maximum": NACHWIRKUNG_MAX_S}
+    merkmal = {
+        "type": "object",
+        "required": ["id", "name"],
+        "additionalProperties": False,
+        "properties": {
+            "id": _KENNUNG,
+            "name": {"type": "string"},
+            "art": _txt(
+                "bedingung: Quelle+Bedingung (mit nachwirkung_s); mindestens: anzahl der teile "
+                "innerhalb_s; zaehler: Bedingung anzahl Mal wahr innerhalb_s",
+                enum=list(MERKMAL_ARTEN),
+            ),
+            "beschreibung": {"type": "string"},
+            "quelle": _ENTITAET,
+            "bedingung": _bedingung(),
+            "teile": _txt("nur bei mindestens", type="array", items=_bedingt(mit_punkten=False)),
+            "anzahl": {"type": "integer", "minimum": 1},
+            "innerhalb_s": _txt("Zeitfenster in Sekunden", **zeit),
+            "nachwirkung_s": _txt("bleibt so lange wahr, nachdem die Bedingung endete", **zeit),
+            "aktiv": {"type": "boolean"},
+            "herkunft": {"type": "string"},
         },
     }
     return {
@@ -178,6 +220,7 @@ def regelwerk_schema() -> dict[str, Any]:
             "raeume": {"type": "array", "items": raum},
             "ortsfragen": {"type": "array", "items": ortsfrage},
             "orthinweise": {"type": "array", "items": orthinweis},
+            "merkmale": _txt("Zwischensignale des Schlussnetzes", type="array", items=merkmal),
             "raumwechsel": _txt(
                 "Ereignis-Quellen mit Attributen von_id/nach_id", type="array", items=_ENTITAET
             ),

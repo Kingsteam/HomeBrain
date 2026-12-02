@@ -22,6 +22,7 @@ from custom_components.homebrain.regelwerk import (
     Frage,
     Gewichte,
     Hinweis,
+    Merkmal,
     OrtHinweis,
     Ortsfrage,
     Raum,
@@ -155,6 +156,7 @@ def test_schema_kennt_alle_felder():
     assert set(p["raeume"]["items"]["properties"]) == _felder(Raum)
     assert set(p["ortsfragen"]["items"]["properties"]) == _felder(Ortsfrage)
     assert set(p["orthinweise"]["items"]["properties"]) == _felder(OrtHinweis)
+    assert set(p["merkmale"]["items"]["properties"]) == _felder(Merkmal)
     ort = p["ortsfragen"]["items"]["properties"]
     assert set(ort["gewichte"]["properties"]) == _felder(Gewichte) == set(ORT_GEWICHTE_GRENZEN)
     assert set(ort["weg"]["items"]["properties"]) == _felder(Bedingt)

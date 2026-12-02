@@ -63,6 +63,17 @@ class OrtErgebnis:
             return 0.0
         return self.wahrscheinlichkeiten.get(antwort, 0.0)
 
+    def anteil(self, raum: str) -> float | None:
+        """Wie wahrscheinlich das Wesen in `raum` (oder weg) ist; None = weiß nicht.
+
+        Für Verweise anderer Knoten auf diese Ortsfrage („schluss.<id>“).
+        """
+        if self.ziel == ORT_WEG and ORT_WEG not in self.wahrscheinlichkeiten:
+            return ORT_WEG_HART_SICHERHEIT if raum == ORT_WEG else 0.0
+        if not self.daten_ok:
+            return None
+        return self.wahrscheinlichkeiten.get(raum, 0.0)
+
     def grund(self, antwort: str, namen: dict[str, str]) -> str:
         if antwort == ORT_WEG and (self.weg_grund or ORT_WEG not in self.beitraege):
             return self.weg_grund or "weg"

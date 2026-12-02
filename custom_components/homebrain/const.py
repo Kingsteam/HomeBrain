@@ -68,6 +68,16 @@ STORE_KEY_RUECKMELDUNGEN: Final = "homebrain.rueckmeldungen"
 ATTR_VON: Final = "von_id"  # Attribute einer Raumwechsel-Quelle (Ereignis-Entität)
 ATTR_NACH: Final = "nach_id"
 
+# Schlussnetz (ab 0.5): Merkmale und Verweise auf andere Knoten
+MAX_MERKMALE: Final = 200
+MERKMAL_ARTEN: Final = ("bedingung", "mindestens", "zaehler")
+NACHWIRKUNG_MAX_S: Final = 86400  # so lange darf ein Merkmal nachwirken
+MAX_ZAEHLER: Final = 200  # höchstens so viele Ereignisse merkt sich ein Zähler
+# Statt einer Entität darf eine Quelle auf einen anderen Knoten zeigen:
+# „merkmal.<id>“ (Ja/Nein) oder „schluss.<frage oder ortsfrage>“ (Wahrscheinlichkeit).
+VERWEIS_MERKMAL: Final = "merkmal"
+VERWEIS_SCHLUSS: Final = "schluss"
+
 # Verlauf der Änderungen am Regelwerk (ab 0.3)
 STORE_KEY_VERLAUF: Final = "homebrain.verlauf"
 MAX_VERLAUF: Final = 100
