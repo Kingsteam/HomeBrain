@@ -710,3 +710,29 @@ async def test_gewoehnliche_woerter_bleiben_im_eigenen_text(hass, setup, hass_ws
     # eine andere Antwort und ein Merkmal als Messgröße: Knoten bauen aufeinander auf
     assert "Nachts stimmt das nicht, siehe m01. [schlägt als Messpunkt vor: schluss.o01, merkmal.m02]" in text
     assert "Du: Vorgeschlagen: geändert merkmal m02." in text
+
+
+def test_voraussetzung_geht_nur_umgeschluesselt_hinaus():
+    daten = {
+        "fragen": [
+            {"id": "erika_daheim", "name": "Erika daheim"},
+            {"id": "erika_im_bett", "name": "Erika im Bett"},
+        ],
+        "hinweise": [
+            {
+                "id": "h_bett",
+                "frage": "erika_im_bett",
+                "name": "Bett Erika",
+                "quelle": "binary_sensor.bett_erika",
+                "punkte": 3,
+                "nur_wenn": [{"name": "Erika ist daheim", "quelle": "schluss.erika_daheim"}],
+            }
+        ],
+    }
+    s = Schluessel()
+    aus = regelwerk_anonym(s, Regelwerk.from_dict(daten).to_dict())
+    text = json.dumps(aus, ensure_ascii=False).lower()
+    assert "erika" not in text and "nur_wenn" in text
+    nw = aus["hinweise"][0]["nur_wenn"][0]
+    assert nw["quelle"] == "schluss." + s.hin["erika_daheim"] and nw["name"] == ""
+    assert s.zurueck(aus)["hinweise"][0]["nur_wenn"][0]["quelle"] == "schluss.erika_daheim"

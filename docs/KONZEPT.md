@@ -61,6 +61,15 @@ Dazu die Sensor-Gesundheit je Quelle (verfügbar, Alter, Widerspruch). Ohne Prü
 - **Vorgeschlagene Messgrößen:** Der Bewohner hängt Quellen an eine Nachricht. Sie stehen in einem eigenen Abschnitt der Anfrage, mit Statistik aus dem Verlauf (`quellen_statistik`) und, falls Prüfpunkte da sind, mit der Trennschärfe (`kandidaten`).
 - **Runden:** Die erste Nachricht ist das Ziel, alles Weitere das Gespräch. Eine Runde der KI steht darin als Text (Rückfrage, Erklärung, Änderungen, Fehler). Der letzte fehlerfreie, noch nicht übernommene Entwurf geht als `basis` mit; die Antwort wird auf ihn angewendet. Gespeichert wird weiter erst auf Knopfdruck.
 
+## Echtes Netz: Kanten mit Voraussetzung (ab 0.9)
+Bis 0.8 hing in der Praxis fast jeder Sensor direkt an einer Frage: viele Kanten, kaum Verbindungen zwischen den Knoten. Zwei Dinge machen daraus ein Netz:
+- **Knoten als Quelle** (seit 0.5): `schluss.<id>` und `merkmal.<id>`. Die Antwort eines Knotens gibt Punkte für den nächsten.
+- **Voraussetzung an der Kante** (`nur_wenn`, neu): eine Liste aus Quelle und Bedingung. Der Beitrag der Kante wird mit der Wahrscheinlichkeit der Voraussetzung malgenommen (bei mehreren: Produkt). Unter 50 % oder bei „weiß nicht“ ruht die Kante: Sie gibt nichts und zählt nicht als Quelle. Für eine Frage als Voraussetzung zählt die angezeigte Wahrscheinlichkeit samt Grundannahme; hier wird nichts addiert, also zählt auch nichts doppelt. Mit `zustand_ist off` entsteht der Gegenzweig („wenn A nicht gilt, ist C interessant“).
+
+Faustregeln: einfache Knoten nah am Sensor, darüber Knoten, die schließen; ein Sensor hängt an dem Knoten, für den er am meisten sagt, die anderen bauen auf diesem Knoten auf. Ein Knoten, dessen Kanten alle ruhen können, braucht eine Kante ohne Voraussetzung, sonst hat er dann keine Daten. Kreise meldet `validate()` wie bisher, auch über Voraussetzungen.
+
+Die Netz-Ansicht zeichnet genau das: Linien nur zwischen Knoten, Sensoren als Punkte im Knoten, Voraussetzungen gestrichelt, unverknüpfte Knoten abgesetzt. Ortshinweise haben weiter `auch` (hart: zählt nur, wenn alle zutreffen).
+
 ## Ortsfragen: Rechnung
 - Harte Weg-Bedingung trifft zu → „weg“. Sonst Punkte je Raum: belegt/frei, Hinweise, Gedächtnis, Nachbar, Ausschluss.
 - Gewogene Weg-Hinweise: „weg“ tritt wie ein Raum an (`weg_grundwert` + Punkte).

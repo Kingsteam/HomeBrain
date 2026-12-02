@@ -2,6 +2,20 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.9.0] - 2026-12-02
+### Neu: ein echtes Netz
+- **Kanten mit Voraussetzung (`nur_wenn`).** Eine Kante zählt nur, soweit eine andere Quelle zutrifft, meist ein anderer Knoten: „Erst wenn *daheim* gilt, ist der Bettsensor interessant. Gilt es nicht, ist ein anderer Messpunkt interessant.“ Die Kante trägt anteilig bei, je sicherer die Voraussetzung ist (bei einer Frage zählt ihre angezeigte Wahrscheinlichkeit). Trifft die Voraussetzung nicht zu, **ruht** die Kante: keine Punkte, auch kein `punkte_nein`, und sie zählt nicht als verfügbare Quelle. „Weiß nicht“ bei der Voraussetzung heißt ebenfalls ruhen, nie Nein. Höchstens 3 Voraussetzungen je Kante. Der Nachrechner rechnet gleich.
+- **Netz-Ansicht als echte Netzgrafik.** Knoten (Fragen, Ortsfragen, Zustände, Merkmale) stehen in Reihen untereinander: oben, was nah am Sensor ist, darunter, was daraus schließt. Linien gibt es nur noch von Knoten zu Knoten. Sensoren sitzen als Punkte im Knoten und zeigen, was sie gerade tun (spricht dafür, dagegen, gibt nichts, ruht, weiß nicht). Voraussetzungen sind gestrichelte Linien. Knoten, die mit keinem anderen verknüpft sind, stehen darunter für sich: So sieht man sofort, wie viel Netz ein Regelwerk wirklich hat. Die Spalten „Sensoren“ und „Antworten“ sind weg; die Antwort steht im Knoten.
+- **Von Hand verknüpfen:** An einer Frage „Auf einem anderen Knoten aufbauen“ (legt eine Kante von einer anderen Antwort oder einem Merkmal an). An einer Kante „Zählt nur, wenn …“ (Voraussetzung wählen) und „Kante entfernen“. Zur Auswahl steht nur, was keinen Kreis ergibt.
+- Die Anleitung für die KI erklärt Voraussetzungen und verlangt wenige, begründete Verbindungen statt vieler Sensoren an einem Knoten.
+- Beispiel-Regelwerk der Test-Instanz als kleines Netz (Raum, Sofa, Fernsehen, Schlafen).
+### Geändert
+- Antworten nennen je Hinweis die Kennung (`id`), bei Kanten mit Voraussetzung zusätzlich `ruht` und `anteil`.
+- Schema: `hinweise[].nur_wenn`.
+### Hinweis
+- Bestehende Regelwerke rechnen unverändert: Ohne `nur_wenn` ändert sich nichts.
+- Getestet mit simulierten Geräten, nicht im echten Haus.
+
 ## [0.8.1] - 2026-12-02
 ### Neu: KI-Dialog als Gespräch, Messgrößen vorschlagen, bessere Angaben für die KI
 - **Die KI erfährt, was ein Sensor ist.** Bisher bekam sie je Quelle nur Art und Raum und konnte zum Beispiel die Zonen eines Radars nicht unterscheiden. Jetzt steht im Katalog eine **Bezeichnung aus harmlosen Wörtern** („zone sofa“, „tür“, „bett“), gebildet aus Name und Kennung (`woerter.py`). Grundsatz wie bisher: Hinaus geht nur, was als harmlos bekannt ist. Räume und Personen werden zu Schlüsseln (r01, p01), alles Unbekannte fällt weg. Dazu kommen die Herkunft (`plattform`) und der Zustand im Augenblick.

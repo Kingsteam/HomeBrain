@@ -58,6 +58,22 @@ Feste Kennungen: je Frage `binary_sensor.homebrain_<kennung der frage>`, je Orts
 
 *Bildschirmfotos folgen mit der Oberfläche. Stand 0.3.0: nur mit simulierten Geräten getestet.*
 
+## Das Netz ansehen und verknüpfen (ab 0.9)
+Der Reiter „Netz“ zeigt das Regelwerk als Grafik:
+- **Kästen** sind Knoten: Fragen (Ja/Nein), Ortsfragen, Zustände und Merkmale (gestrichelter Rand). Im Kasten steht die Antwort von jetzt.
+- **Reihen:** Oben steht, was direkt aus Sensoren folgt. Darunter steht, was aus anderen Knoten schließt.
+- **Linien** verbinden Knoten. Das Schild auf der Linie nennt das Gewicht („+3 / −2“: trifft zu / trifft nicht zu). Anklicken öffnet rechts die Einstellungen.
+- **Gestrichelte Linien** sind Voraussetzungen: Eine Kante des unteren Knotens zählt nur, wenn der obere zutrifft („nur wenn“) oder nicht zutrifft („nur wenn nicht“).
+- **Punkte im Kasten** sind die Sensoren dieses Knotens. Blau: spricht gerade dafür. Orange: dagegen. Leer: gibt gerade nichts. Gestrichelt: ruht, weil die Voraussetzung nicht zutrifft. Eckig: weiß nicht. Anklicken öffnet die Kante.
+- **„Stehen noch für sich“:** Knoten, die mit keinem anderen verbunden sind. Je mehr hier stehen, desto weniger Netz hat das Regelwerk.
+
+So verknüpfst du von Hand:
+1. Frage anklicken, rechts unter „Auf einem anderen Knoten aufbauen“ einen Knoten wählen, „Verknüpfen“. Es entsteht eine Kante mit +2; das Gewicht stellst du gleich danach ein.
+2. Einen Sensor-Punkt (oder ein Schild) anklicken und bei „Voraussetzung: Diese Kante zählt nur, wenn …“ einen Knoten wählen. Beispiel: Der Bettsensor zählt für „schläft“ nur, wenn „daheim“ zutrifft.
+3. „Prüfen“ rechnet die letzten 7 Tage mit der Änderung nach, „Übernehmen“ speichert. Jede Änderung lässt sich unter „Verlauf“ zurücknehmen. „Kante entfernen“ fragt einmal nach.
+
+Größere Umbauten (neue Knoten, mehrere Voraussetzungen) gehen über den KI-Dialog oder das Regelwerk als Datei.
+
 ## KI-Dialog: Netz mit einer KI verbessern (ab 0.8.1)
 Panel „HomeBrain“, Reiter „KI-Dialog“.
 1. Unten schreiben, was HomeBrain wissen oder besser können soll, und „Senden“. Die Knöpfe „… verbessern“ füllen den Anfang für eine bestehende Antwort aus.

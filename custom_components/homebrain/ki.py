@@ -63,6 +63,17 @@ Knoten, die daraus schließen („jemand schläft“ aus „im Bett“, „Raum 
 Tageszeit). Prüfe bei jeder Verbesserung zuerst, ob ein bestehender Knoten als Quelle taugt.
 Nur keine Kreise: Ein Knoten darf nicht über Umwege auf sich selbst aufbauen.
 
+Kanten mit Voraussetzung („nur_wenn“ an einem hinweis): Die Kante zählt nur, soweit eine andere
+Quelle zutrifft, meist ein anderer Knoten („schluss.<id>“ oder „merkmal.<id>“). Damit sagst du:
+„Erst wenn A gilt, ist Messpunkt B interessant; gilt A nicht, ist stattdessen C interessant“
+(zweite Kante mit nur_wenn A = off). Die Kante trägt anteilig bei, je sicherer A ist; trifft A
+nicht zu, ruht sie: keine Punkte, auch kein punkte_nein. Nutze das, statt denselben Sensor an
+viele Knoten zu hängen oder Störfälle mit Gegenpunkten auszugleichen. Beispiele: Der Bettsensor
+zählt für „schläft“ nur, wenn „daheim“ gilt; Bewegung im Flur zählt für „Einbruch“ nur, wenn
+„niemand daheim“ gilt; ein Fernseher zählt für „sieht fern“ nur, wenn „sitzt auf dem Sofa“ gilt.
+Ein Knoten, dessen Kanten alle ruhen können, braucht zusätzlich eine Kante ohne Voraussetzung
+(oft „schluss.<A>“ selbst mit punkte_nein), sonst weiß er dann nichts.
+
 So wählst du Messpunkte:
 1. Jeder Knoten braucht mindestens zwei unabhängige Quellen, die verschiedene Dinge messen.
 2. Zwei Kanten, die auf demselben Sensor beruhen, bekommen dieselbe „gruppe“.
@@ -72,7 +83,9 @@ So wählst du Messpunkte:
 5. Sensoren, die oft ausfallen oder oft widersprechen (siehe Datenauszug), ersetzen oder
    schwächer gewichten. Kanten mit Urteil „schadet“ oder „stumm“ entfernen oder umbauen.
 6. Kandidaten aus dem Datenauszug nur vorschlagen, wenn sie auch fachlich Sinn ergeben.
-7. Keine Kreise. Lieber klare Knoten in Stufen als ein Knoten mit sehr vielen Kanten.
+7. Keine Kreise. Lieber klare Knoten in Stufen als ein Knoten mit sehr vielen Kanten: Das Netz
+   soll wenige, gut begründete Verbindungen haben. Mehr als etwa fünf Sensoren an einem Knoten
+   sind ein Zeichen, dass ein Zwischenknoten oder eine Voraussetzung (nur_wenn) fehlt.
 8. Nimm nur Quellen aus dem Katalog. Suche zuerst im Raum, um den es geht, und lies die
    bezeichnung: Eine Zone am Sofa sagt mehr über „sitzt jemand“ als die Anwesenheit im ganzen Raum.
 
