@@ -51,7 +51,11 @@ function ziel(q) {
 function kanten(M) {
   const k = [];
   const neu = (von, nach, typ, label, extra) => { const v = ziel(von); if (v) k.push(Object.assign({ id: typ + ':' + k.length, von: v, nach, typ, label: label || '' }, extra || {})); };
-  M.L('hinweise').forEach((h) => neu(h.quelle, 'k:' + h.frage, 'hinweis', `${pkt(h.punkte)} / ${pkt(h.punkte_nein)}`, { hid: h.id, gruppe: h.gruppe, aus: h.aktiv === false }));
+  M.L('hinweise').forEach((h) => {
+    const nw = (h.nur_wenn || []).map((b) => nwText(M, b)).join(' und ');
+    neu(h.quelle, 'k:' + h.frage, 'hinweis', `${pkt(h.punkte)} / ${pkt(h.punkte_nein)}`, { hid: h.id, gruppe: h.gruppe, aus: h.aktiv === false, p: Math.abs(h.punkte) >= Math.abs(h.punkte_nein || 0) ? h.punkte : -(h.punkte_nein || 0), nw });
+    (h.nur_wenn || []).forEach((b) => { const bd = b.bedingung || {}, nicht = (String(bd.wert) === 'off') !== (bd.art === 'zustand_nicht'); neu(b.quelle, 'k:' + h.frage, 'nurwenn', nicht ? 'nur wenn nicht' : 'nur wenn', { hid: h.id, aus: h.aktiv === false }); });
+  });
   M.L('orthinweise').forEach((h) => neu(h.quelle, 'k:' + h.ortsfrage, 'orthinweis', `${pkt(h.punkte)} ${wertText(M, h.raum)}`, { hid: h.id, gruppe: h.gruppe, aus: h.aktiv === false }));
   M.L('ortsfragen').forEach((o) => (o.weg || []).forEach((b) => neu(b.quelle, 'k:' + o.id, 'weg', b.punkte === null || b.punkte === undefined ? 'weg' : pkt(b.punkte) + ' weg')));
   M.L('merkmale').forEach((m) => {
@@ -131,64 +135,134 @@ function vAntworten(D, U) {
 }
 
 /* ---------- Ansicht: Netz ---------- */
-function netzKnoten(D, M, K) {
+/* Echte Netzgrafik: Knoten sind Fragen, Ortsfragen, Zustände und Merkmale. Linien gibt es nur von Knoten zu Knoten.
+   Sensoren sitzen als Punkte im Knoten, statt dass jede Leitung einzeln gezogen wird. */
+function nwText(M, b) {
+  const z = ziel(b.quelle) || '', id = z.slice(2), bd = b.bedingung || { art: 'zustand_ist', wert: 'on' };
+  const wer = z.startsWith('q:') ? b.name || id : '„' + (M.namen[id] || id) + '“';
+  if (bd.art === 'zahl_ueber' || bd.art === 'zahl_unter') return `${wer} ${bd.art === 'zahl_ueber' ? 'über' : 'unter'} ${bd.wert}${z.startsWith('k:') ? ' %' : ''}`;
+  const w = String(bd.wert), ist = bd.art !== 'zustand_nicht';
+  if (w === 'on' || w === 'off') return `${wer} ${(w === 'on') === ist ? 'zutrifft' : 'nicht zutrifft'}`;
+  return `${wer} ${ist ? 'ist' : 'ist nicht'} ${wertText(M, w)}`;
+}
+/* Alle Knoten, die (auch über Umwege) auf einem Knoten aufbauen: Dorthin darf er nicht zurückverweisen. */
+function nachfolger(K, id) {
+  const aus = new Set([id]);
+  for (let neu = true; neu;) { neu = false; K.forEach((k) => { if (aus.has(k.von) && !aus.has(k.nach)) { aus.add(k.nach); neu = true; } }); }
+  return aus;
+}
+function netzGraf(D, M, K) {
   const A = (D.netz && D.netz.antworten) || {}, MZ = (D.netz && D.netz.merkmale) || {}, Q = (D.netz && D.netz.quellen) || {};
-  const kn = {};
-  /* Knoten, die auf anderen Knoten aufbauen, rücken eine Spalte nach rechts: So sieht man die Kette. */
-  const vor = {}; K.forEach((k) => { if (k.von.startsWith('k:') && k.nach.startsWith('k:') && k.von !== k.nach) (vor[k.nach] = vor[k.nach] || []).push(k.von); });
-  const stufen = {}, stufe = (id, weg) => { if (stufen[id] !== undefined) return stufen[id]; if (weg.has(id)) return 0; weg.add(id); const s = (vor[id] || []).reduce((m, v) => Math.max(m, stufe(v, weg) + 1), 0); weg.delete(id); return (stufen[id] = s); };
-  const alle = [...M.L('fragen'), ...M.L('ortsfragen'), ...M.L('zustaende')];
-  const tief = alle.reduce((m, e) => Math.max(m, stufe('k:' + e.id, new Set())), 0);
-  const sp = Array.from({ length: 5 + tief }, () => []);
-  const neu = (i, o) => { if (kn[o.id]) return; sp[i].push(o); kn[o.id] = o; };
-  [...new Set(K.map((k) => k.von).filter((v) => v.startsWith('q:')))].sort().forEach((id) => { const e = id.slice(2), q = Q[e]; neu(0, { id, typ: 'quelle', wid: e, name: (q && q.name) || e, st: q ? q.zustand : 'nicht vorhanden', z: q ? '' : 'unb' }); });
-  M.L('merkmale').forEach((m) => { const s = MZ[m.id] || {}; neu(m.art === 'folge' || K.some((k) => k.nach === 'm:' + m.id && k.von.startsWith('m:')) ? 2 : 1, { id: 'm:' + m.id, typ: 'merkmal', wid: m.id, name: m.name || m.id, st: s.antwort === 'on' ? 'trifft zu' : s.antwort === 'off' ? 'trifft nicht zu' : m.aktiv === false ? 'abgeschaltet' : 'weiß nicht', z: s.antwort === 'on' ? 'ja' : '' }); });
-  alle.forEach((e) => {
-    const a = A[e.id], t = antwortText(M, e.id, a);
-    neu(3 + stufen['k:' + e.id], { id: 'k:' + e.id, typ: 'knoten', kl: M.art[e.id], wid: e.id, name: e.name || e.id, st: a ? (M.art[e.id] === 'frage' ? `${a.wahrscheinlichkeit} % für Ja` : `${t.text} ${t.sicher} %`) : 'abgeschaltet', z: a ? 'ja' : '' });
-    if (a) neu(4 + tief, { id: 'a:' + e.id, typ: 'knoten', kl: 'antwort', wid: e.id, name: a.name || e.id, st: `${t.text}, ${t.sicher} % sicher`, z: 'ja' });
+  const kn = {}, liste = [];
+  const neu = (o) => { o.punkte = []; kn[o.id] = o; liste.push(o); };
+  M.L('merkmale').forEach((m) => { const s = MZ[m.id] || {}; neu({ id: 'm:' + m.id, typ: 'merkmal', kl: 'merkmal', wid: m.id, name: m.name || m.id, st: s.antwort === 'on' ? 'trifft zu' : s.antwort === 'off' ? 'trifft nicht zu' : m.aktiv === false ? 'abgeschaltet' : 'weiß nicht', z: s.antwort === 'on' ? 'ja' : '' }); });
+  [...M.L('fragen'), ...M.L('ortsfragen'), ...M.L('zustaende')].forEach((e) => {
+    const a = A[e.id], t = antwortText(M, e.id, a), frage = M.art[e.id] === 'frage';
+    neu({ id: 'k:' + e.id, typ: 'knoten', kl: M.art[e.id], wid: e.id, name: e.name || e.id, st: a ? (frage ? `${t.text}, ${a.wahrscheinlichkeit} % für Ja` : `${t.text}, ${t.sicher} % sicher`) : 'abgeschaltet', z: a && (!frage || t.text === 'Ja') ? 'ja' : '' });
   });
-  return { sp, kn, tief };
+  const li = [];
+  K.forEach((k) => {
+    const o = kn[k.nach];
+    if (!o) return;
+    if (k.von.startsWith('q:')) {
+      if (k.typ === 'nurwenn') return;
+      const e = k.von.slice(2), q = Q[e], live = k.hid && ((A[o.wid] || {}).hinweise || []).find((b) => b.id === k.hid);
+      let cls = q ? 'null' : 'unb', was = q ? 'Zustand ' + q.zustand : 'nicht vorhanden';
+      if (k.aus) { cls = 'aus'; was = 'abgeschaltet'; }
+      else if (live) {
+        if (live.ruht) { cls = 'ruht'; was = 'ruht, die Voraussetzung trifft nicht zu'; }
+        else if (live.trifft_zu === null || live.trifft_zu === undefined) { cls = 'unb'; was = 'weiß nicht'; }
+        else { cls = live.punkte > 0 ? 'pos' : live.punkte < 0 ? 'neg' : 'null'; was = `${live.trifft_zu ? 'trifft zu' : 'trifft nicht zu'}, gibt gerade ${pkt(live.punkte)}`; }
+      }
+      o.punkte.push({ k, e, cls, titel: `${(q && q.name) || e}: ${was}${k.label ? ' (Gewicht ' + k.label + ')' : ''}${k.nw ? ', nur wenn ' + k.nw : ''}` });
+      return;
+    }
+    if (!kn[k.von] || k.von === k.nach) return;
+    if (k.typ === 'nurwenn') { const alt = li.find((x) => x.typ === 'nurwenn' && x.von === k.von && x.nach === k.nach); if (alt) { alt.n++; if (alt.label !== k.label) alt.label = 'nur wenn / wenn nicht'; return; } li.push(Object.assign({}, k, { n: 1 })); return; }
+    li.push(k);
+  });
+  /* Stufe = längster Weg von einem Knoten ohne Vorgänger. */
+  const vor = {}; li.forEach((k) => (vor[k.nach] = vor[k.nach] || []).push(k.von));
+  const stufen = {}, stufe = (id, weg) => { if (stufen[id] !== undefined) return stufen[id]; if (weg.has(id)) return 0; weg.add(id); const s = (vor[id] || []).reduce((m, v) => Math.max(m, stufe(v, weg) + 1), 0); weg.delete(id); return (stufen[id] = s); };
+  liste.forEach((o) => { o.stufe = stufe(o.id, new Set()); o.frei = !li.some((k) => k.von === o.id || k.nach === o.id); });
+  return { kn, liste, li };
 }
 function vNetz(D, U) {
-  const M = modell(D.netz), K = kanten(M), { sp, kn, tief } = netzKnoten(D, M, K);
-  if (!Object.keys(kn).length) return `<section class="karte">${leer('Das Regelwerk ist leer. Unter „Neues Netz (KI)“ lässt sich ein Anfang finden.')}</section>`;
-  const B = 160, L = 92, X = (i) => 4 + i * (B + L), OBEN = 26;
-  const ka = K.filter((k) => kn[k.von] && kn[k.nach]);
-  Object.values(kn).filter((o) => o.id.startsWith('a:')).forEach((o) => ka.push({ id: 'aw:' + o.wid, von: 'k:' + o.wid, nach: o.id, typ: 'antwort', label: '' }));
-  Object.values(kn).forEach((o) => { o.ein = ka.filter((k) => k.nach === o.id); o.h = Math.max(48, o.ein.filter((k) => k.label).length * 20 + 14); });
-  const hoehen = sp.map((c) => c.reduce((s, o) => s + o.h, 0) + Math.max(0, c.length - 1) * 10), H = Math.max(...hoehen);
-  sp.forEach((c, i) => { let y = OBEN + (H - hoehen[i]) / 2; c.forEach((o) => { o.x = X(i); o.y = y; o.cy = y + o.h / 2; y += o.h + 10; }); });
+  const M = modell(D.netz), K = kanten(M), { kn, liste, li } = netzGraf(D, M, K);
+  if (!liste.length) return `<section class="karte">${leer('Das Regelwerk ist leer. Unter „KI-Dialog“ lässt sich ein Anfang finden.')}</section>`;
+  const B = 184, REIHE = 84, JE = 9, AB = 22, DB = 18;
+  liste.forEach((o) => { const r = Math.ceil(o.punkte.length / JE); o.h = 46 + (r ? r * 17 + 3 : 0); });
+  /* Verknüpfte Knoten in Reihen von oben nach unten: oben, was nah am Sensor ist, darunter, was daraus schließt.
+     Die Reihenfolge in der Reihe folgt den Nachbarn (weniger Kreuzungen). */
+  const netz = liste.filter((o) => !o.frei), frei = liste.filter((o) => o.frei);
+  const lagen = []; netz.forEach((o) => (lagen[o.stufe] = lagen[o.stufe] || []).push(o));
+  for (let i = 0; i < lagen.length; i++) lagen[i] = lagen[i] || [];
+  /* Eine Linie über mehrere Reihen bekommt in jeder Reihe dazwischen einen Platz: So läuft sie an den Knoten vorbei, nicht durch sie. */
+  const teil = [];
+  li.forEach((k) => {
+    let von = k.von; k.weg = [];
+    for (let i = kn[k.von].stufe + 1; i < kn[k.nach].stufe; i++) { const d = { id: `d:${k.id}:${i}`, leer: true, h: 0, b: DB }; lagen[i].push(d); k.weg.push(d); teil.push({ von, nach: d.id }); von = d.id; }
+    teil.push({ von, nach: k.nach });
+  });
+  const rang = {}, setze = () => lagen.forEach((l) => l.forEach((o, i) => (rang[o.id] = l.length > 1 ? i / (l.length - 1) : 0.5)));
+  const mitte = (o, vorn) => { const n = teil.filter((k) => (vorn ? k.nach : k.von) === o.id).map((k) => rang[vorn ? k.von : k.nach]); return n.length ? n.reduce((a, b) => a + b, 0) / n.length : rang[o.id]; };
+  setze();
+  for (let lauf = 0; lauf < 3; lauf++) {
+    for (let i = 1; i < lagen.length; i++) { const m = new Map(lagen[i].map((o) => [o, mitte(o, true)])); lagen[i].sort((a, b) => m.get(a) - m.get(b)); setze(); }
+    for (let i = lagen.length - 2; i >= 0; i--) { const m = new Map(lagen[i].map((o) => [o, mitte(o, false)])); lagen[i].sort((a, b) => m.get(a) - m.get(b)); setze(); }
+  }
+  const SP = 4, breite = (n) => n * B + Math.max(0, n - 1) * AB, OBEN = 8, lb = (l) => l.reduce((s, o) => s + (o.b || B), 0) + Math.max(0, l.length - 1) * AB;
+  const BR = Math.max(...lagen.map(lb), breite(Math.min(SP, frei.length)), B) + 16;
+  let y0 = OBEN;
+  lagen.forEach((l) => { const h = Math.max(...l.map((o) => o.h)); let x = (BR - lb(l)) / 2; l.forEach((o) => { o.x = x; o.y = y0 + (h - o.h) / 2; o.ry = y0; o.rh = h; x += (o.b || B) + AB; }); y0 += h + REIHE; });
+  /* Knoten ohne Verbindung stehen darunter. */
+  const freiOben = netz.length ? y0 - REIHE + 48 : OBEN + 26;
+  let unten = netz.length ? y0 - REIHE : 0;
+  y0 = freiOben;
+  for (let i = 0; i < frei.length; i += SP) { const reihe = frei.slice(i, i + SP), h = Math.max(...reihe.map((o) => o.h)); reihe.forEach((o, j) => { o.x = 8 + j * (B + AB); o.y = y0; }); y0 += h + 14; unten = y0 - 14; }
+  liste.forEach((o) => { o.cx = o.x + B / 2; });
+  lagen.forEach((l) => l.forEach((o) => { if (o.leer) o.cx = o.x + DB / 2; }));
+  const HO = unten + 10;
   const w = U.wahl, an = new Set(), anK = new Set();
   if (w) {
-    if (w.typ === 'kante') { const k = ka.find((x) => x.hid === w.id || x.bid === w.id); if (k) { anK.add(k.id); an.add(k.von); an.add(k.nach); } }
-    else { const id = (w.typ === 'quelle' ? 'q:' : w.typ === 'merkmal' ? 'm:' : 'k:') + w.id; an.add(id); ka.forEach((k) => { if (k.von === id || k.nach === id) { anK.add(k.id); an.add(k.von); an.add(k.nach); } }); }
+    if (w.typ === 'kante') { li.forEach((k) => { if (k.hid === w.id) { anK.add(k.id); an.add(k.von); an.add(k.nach); } }); liste.forEach((o) => { if (o.punkte.some((p) => p.k.hid === w.id)) an.add(o.id); }); }
+    else if (w.typ === 'quelle') liste.forEach((o) => { if (o.punkte.some((p) => p.e === w.id)) an.add(o.id); });
+    else { const id = (w.typ === 'merkmal' ? 'm:' : 'k:') + w.id; an.add(id); li.forEach((k) => { if (k.von === id || k.nach === id) { anK.add(k.id); an.add(k.von); an.add(k.nach); } }); }
   }
   let pfade = '', pillen = '';
-  Object.values(kn).forEach((o) => {
-    const nachY = (a, b) => kn[a.von].cy - kn[b.von].cy;
-    const mitP = o.ein.filter((k) => k.label).sort(nachY), ohne = o.ein.filter((k) => !k.label).sort(nachY);
-    const zieh = (k, y2, x2) => { const q = kn[k.von], x1 = q.x + B, c = Math.max(30, Math.abs(x2 - x1) * 0.45); pfade += `<path class="ka ka-${k.typ}${anK.has(k.id) ? ' an' : ''}${k.aus ? ' aus' : ''}" d="M${x1},${q.cy} C${x1 + c},${q.cy} ${x2 - c},${y2} ${x2},${y2}"/>`; };
-    ohne.forEach((k, i) => zieh(k, o.cy + (i - (ohne.length - 1) / 2) * 7, o.x));
-    mitP.forEach((k, i) => {
-      const y = o.cy + (i - (mitP.length - 1) / 2) * 20, bw = Math.round(k.label.length * 5.6 + 12), x = o.x - 4 - bw;
-      zieh(k, y, x);
-      const klick = k.typ === 'hinweis' ? `data-a="wahl" data-typ="kante" data-id="${esc(k.hid)}" tabindex="0" role="button"` : `data-a="wahl" data-typ="knoten" data-id="${esc(o.wid)}" tabindex="0" role="button"`;
-      const sel = w && w.typ === 'kante' && w.id === k.hid;
-      pillen += `<g class="pille${k.gruppe ? ' gr' : ''}${anK.has(k.id) ? ' an' : ''}${sel ? ' sel' : ''}${k.aus ? ' aus' : ''}" ${klick} aria-label="Kante ${esc(kn[k.von].name)} nach ${esc(o.name)}, ${esc(k.label)}"><title>${esc(kn[k.von].name)} → ${esc(o.name)}${k.gruppe ? ', Gruppe ' + esc(k.gruppe) : ''}${k.aus ? ', abgeschaltet' : ''}</title><rect x="${x}" y="${y - 8}" width="${bw}" height="16" rx="8"/><text x="${x + bw / 2}" y="${y + 3.6}" text-anchor="middle">${esc(k.label)}</text></g>`;
+  liste.forEach((o) => {
+    const ein = li.filter((k) => k.nach === o.id).sort((a, b) => kn[a.von].cx - kn[b.von].cx);
+    ein.forEach((k, i) => {
+      const q = kn[k.von], aus = li.filter((x) => x.von === q.id).sort((a, b) => kn[a.nach].cx - kn[b.nach].cx), j = aus.indexOf(k);
+      const x1 = q.x + (B * (j + 1)) / (aus.length + 1), y1 = q.y + q.h, x2 = o.x + (B * (i + 1)) / (ein.length + 1), y2 = o.y - 8;
+      const kl = `ka ka-${k.typ}${k.p < 0 ? ' neg' : k.p > 0 ? ' pos' : ''}${anK.has(k.id) ? ' an' : ''}${k.aus ? ' aus' : ''}`, dick = k.typ === 'hinweis' ? 1.2 + Math.min(3, Math.abs(k.p || 0) / 2.5) : 1.2;
+      /* Weg: vom Knoten über die freien Plätze der Zwischenreihen zum Ziel, jeweils als weicher Bogen. */
+      let d = `M${r1(x1)},${r1(y1)}`, ax = x1, ay = y1;
+      const bogen = (bx, by) => { const c = Math.max(22, (by - ay) * 0.45); d += ` C${r1(ax)},${r1(ay + c)} ${r1(bx)},${r1(by - c)} ${r1(bx)},${r1(by)}`; return c; };
+      k.weg.forEach((z) => { const zx = z.x + DB / 2; bogen(zx, z.ry - 6); d += ` L${r1(zx)},${r1(z.ry + z.rh + 6)}`; ax = zx; ay = z.ry + z.rh + 6; });
+      const lx = ax, ly = ay, c = bogen(x2, y2);
+      pfade += `<path class="${kl}" style="stroke-width:${r1(dick)}" d="${d}"/><path class="${kl} spitze" d="M${r1(x2)},${r1(y2 + 8)} l-4.5,-9 h9 z"/>`;
+      const text = k.typ === 'nurwenn' ? k.label + (k.n > 1 ? ` (${k.n} Kanten)` : '') : k.label || (k.typ === 'eingang' ? 'Eingang' : k.typ === 'tor' ? 'Tor' : '');
+      if (!text) return;
+      /* Schild auf der Linie; bei mehreren Linien in denselben Knoten versetzt, damit sich die Schilder nicht decken. */
+      const t = (i + 1) / (ein.length + 1), u = 1 - t, bz = (a, b2, c2, d) => u * u * u * a + 3 * u * u * t * b2 + 3 * u * t * t * c2 + t * t * t * d;
+      const bw = Math.round(text.length * 5.7 + 14), mx = bz(lx, lx, x2, x2), my = bz(ly, ly + c, y2 - c, y2), x = mx - bw / 2;
+      const klick = k.hid ? `data-a="wahl" data-typ="kante" data-id="${esc(k.hid)}"` : `data-a="wahl" data-typ="${o.typ}" data-id="${esc(o.wid)}"`;
+      pillen += `<g class="pille pille-${k.typ}${k.gruppe ? ' gr' : ''}${anK.has(k.id) ? ' an' : ''}${w && w.typ === 'kante' && w.id === k.hid ? ' sel' : ''}${k.aus ? ' aus' : ''}" ${klick} tabindex="0" role="button" aria-label="Verbindung ${esc(q.name)} nach ${esc(o.name)}, ${esc(text)}"><title>${esc(q.name)} → ${esc(o.name)}${k.gruppe ? ', Gruppe ' + esc(k.gruppe) : ''}${k.aus ? ', abgeschaltet' : ''}</title><rect x="${r1(x)}" y="${r1(my - 8)}" width="${bw}" height="16" rx="8"/><text x="${r1(mx)}" y="${r1(my + 3.6)}" text-anchor="middle">${esc(text)}</text></g>`;
     });
   });
-  const titel = ['Sensoren', 'Merkmale', 'Muster', 'Fragen und Zustände', ...Array.from({ length: tief }, (_, i) => (i ? 'bauen weiter auf' : 'bauen darauf auf')), 'Antworten'];
-  const knoten = Object.values(kn).map((o) => {
-    const sel = w && w.typ === o.typ && w.id === o.wid && !(o.kl === 'antwort');
-    return `<button class="kn kn-${o.kl || o.typ}${an.has(o.id) ? ' an' : ''}${sel ? ' sel' : ''}" style="left:${o.x}px;top:${o.y}px;width:${B}px;height:${o.h}px" data-a="wahl" data-typ="${o.typ}" data-id="${esc(o.wid)}" title="${esc(o.name)}"><span class="kn-n">${esc(o.name)}</span><span class="kn-s"><i class="punkt${o.z ? ' z-' + o.z : ''}"></i>${esc(o.st)}</span></button>`;
+  const knoten = liste.map((o) => {
+    const sel = w && w.typ === o.typ && w.id === o.wid;
+    const punkte = o.punkte.map((p) => { const selP = w && ((w.typ === 'kante' && p.k.hid === w.id) || (w.typ === 'quelle' && p.e === w.id)); return `<button class="sp sp-${p.cls}${selP ? ' sel' : ''}" ${p.k.hid ? `data-a="wahl" data-typ="kante" data-id="${esc(p.k.hid)}"` : `data-a="wahl" data-typ="quelle" data-id="${esc(p.e)}"`} title="${esc(p.titel)}" aria-label="Sensor ${esc(p.titel)}"></button>`; }).join('');
+    return `<div class="gk gk-${o.kl}${an.has(o.id) ? ' an' : ''}${sel ? ' sel' : ''}" style="left:${r1(o.x)}px;top:${r1(o.y)}px;width:${B}px;height:${o.h}px"><button class="gk-kopf" data-a="wahl" data-typ="${o.typ}" data-id="${esc(o.wid)}" title="${esc(o.name)}"><span class="kn-n">${esc(o.name)}</span><span class="kn-s"><i class="punkt${o.z ? ' z-' + o.z : ''}"></i>${esc(o.st)}</span></button>${punkte ? `<div class="gk-punkte">${punkte}</div>` : ''}</div>`;
   }).join('');
-  const BR = X(sp.length - 1) + B + 4, HO = OBEN + H + 6;
-  return `<div class="netz-layout"><section class="karte"><header><h2>Schlussnetz</h2><small>${Object.keys(kn).length} Knoten, ${K.length} Kanten</small></header>
-    <div class="karte-in"><div class="legende"><span>Zahlenschild „+3 / −2“ anklicken: Gewicht ändern (trifft zu / trifft nicht zu)</span><span>Kasten anklicken: Einstellungen</span><span>gestrichelt umrandet: Kante in einer Gruppe</span><span>Eine Frage darf auf der Antwort einer anderen aufbauen: Sie steht dann eine Spalte weiter rechts</span></div>
-    <div class="rollen" id="netz-rahmen"><div class="netz${w ? ' hat-wahl' : ''}" style="width:${BR}px;height:${HO}px">
-      <svg class="netz-svg" width="${BR}" height="${HO}" role="group" aria-label="Kanten des Schlussnetzes">${pfade}${pillen}</svg>
-      ${titel.map((t, i) => `<span class="spalte-kopf" style="left:${X(i)}px">${t}</span>`).join('')}${knoten}
+  const sensoren = liste.reduce((s, o) => s + o.punkte.length, 0);
+  const freiKopf = frei.length ? `<span class="spalte-kopf" style="left:8px;top:${freiOben - 22}px">${netz.length ? 'Stehen noch für sich (mit keinem anderen Knoten verknüpft)' : 'Noch ist kein Knoten mit einem anderen verknüpft'}</span>` : '';
+  return `<div class="netz-layout"><section class="karte"><header><h2>Schlussnetz</h2><small>${liste.length} Knoten, ${li.length} Verbindungen, ${sensoren} Sensoren</small></header>
+    <div class="karte-in"><div class="legende"><span>Linie: Ein Knoten baut auf einem anderen auf. Schild anklicken: Gewicht ändern</span><span><i class="lg-nw"></i>gestrichelt: zählt nur, wenn der Knoten davor zutrifft</span><span><b class="sp sp-pos"></b>Sensor spricht gerade dafür</span><span><b class="sp sp-neg"></b>dagegen</span><span><b class="sp sp-null"></b>gibt gerade nichts</span><span><b class="sp sp-ruht"></b>ruht</span><span><b class="sp sp-unb"></b>weiß nicht</span></div>
+    <div class="rollen" id="netz-rahmen"><div class="netz${w ? ' hat-wahl' : ''}" style="width:${r1(BR)}px;height:${r1(HO)}px">
+      <svg class="netz-svg" width="${r1(BR)}" height="${r1(HO)}" role="group" aria-label="Verbindungen des Schlussnetzes">${pfade}${pillen}</svg>
+      ${freiKopf}${knoten}
     </div></div></div></section>
     <aside class="karte editor" id="editor"><div class="karte-in">${vEditor(D, U, M, K)}</div></aside></div>`;
 }
@@ -215,14 +289,22 @@ function vEditor(D, U, M, K) {
     const h = M.L('hinweise').find((x) => x.id === w.id);
     if (!h || !E) return `<p>Diese Kante gibt es nicht mehr.</p>${zu}`;
     const f = E.f, gruppen = [...new Set(M.L('hinweise').map((x) => x.gruppe).filter(Boolean))];
+    const live = ((((D.netz && D.netz.antworten) || {})[h.frage] || {}).hinweise || []).find((b) => b.id === h.id);
+    const zu_ = nachfolger(K, 'k:' + h.frage), wahl = [...M.L('fragen').filter((x) => !zu_.has('k:' + x.id)).map((x) => ['schluss.' + x.id, x.name || x.id]), ...M.L('merkmale').map((x) => ['merkmal.' + x.id, x.name || x.id])];
+    const opt = (v, t) => `<option value="${esc(v)}"${f.nw === v ? ' selected' : ''}>${esc(t)}</option>`;
+    const nwFeld = f.nw === null
+      ? `<div class="feld"><span class="fl">Zählt nur, wenn</span><div class="chips">${(h.nur_wenn || []).map((b) => `<span class="chip">${esc(nwText(M, b))}</span>`).join('')}</div><p class="klein">Diese Voraussetzung lässt sich hier nur ansehen. Ändern geht über den KI-Dialog.</p></div>`
+      : `<div class="feld"><label class="fl" for="s-nw">Voraussetzung: Diese Kante zählt nur, wenn …</label><select id="s-nw" data-e="nw">${opt('', 'immer (keine Voraussetzung)')}${wahl.map(([q, n]) => opt(q + '|on', `„${n}“ zutrifft`) + opt(q + '|off', `„${n}“ nicht zutrifft`)).join('')}</select><p class="klein">So wird aus Knoten ein Netz: Erst wenn der andere Knoten zutrifft, ist dieser Messpunkt interessant. Sonst ruht die Kante. Je sicherer der andere Knoten, desto mehr zählt sie.</p></div>`;
+    const weg = U.weg === h.id ? `<div class="rueck"><span>Kante wirklich entfernen?</span><button class="k" data-a="kante-weg" data-id="${esc(h.id)}" data-ja="1">Ja, entfernen</button><button class="k leise" data-a="kante-weg" data-id="">Nein</button></div>` : `<div class="knoepfe"><button class="k leise" data-a="kante-weg" data-id="${esc(h.id)}">Kante entfernen</button></div>`;
     const zahl = h.bedingung && (h.bedingung.art === 'zahl_ueber' || h.bedingung.art === 'zahl_unter');
     return `<h4>Kante</h4><p class="weg">Von <b>${esc(h.name || h.quelle)}</b> nach <b>${esc(M.namen[h.frage] || h.frage)}</b></p><code>${esc(h.quelle)}</code>
       ${regler('punkte', 'Punkte, wenn es zutrifft', f.punkte, -10, 10, 0.5, pkt(f.punkte))}
       ${regler('punkte_nein', 'Punkte, wenn es nicht zutrifft', f.punkte_nein, -10, 10, 0.5, pkt(f.punkte_nein))}
       <div class="feld"><label class="fl" for="t-gruppe">Gruppe (in einer Gruppe zählt nur die stärkste Kante)</label><input type="text" id="t-gruppe" data-e="gruppe" list="gruppen" value="${esc(f.gruppe || '')}" placeholder="keine Gruppe"><datalist id="gruppen">${gruppen.map((g) => `<option value="${esc(g)}">`).join('')}</datalist></div>
       ${zahl ? `<p class="klein">Vergleich: Wert ${h.bedingung.art === 'zahl_ueber' ? 'über' : 'unter'} ${esc(h.bedingung.wert)}. Mit Unschärfe wird die harte Grenze weich: bei ${esc(h.bedingung.wert)} zählt die Kante halb, erst ab der Unschärfe darüber oder darunter voll.</p>${zahlFeld('unschaerfe', 'Unschärfe um den Grenzwert (0 = harte Grenze)', f.unschaerfe, '', 'any')}` : ''}
+      ${nwFeld}${live && live.ruht ? '<p class="hinweis">Ruht gerade: Die Voraussetzung trifft nicht zu.</p>' : ''}
       <label class="haken"><input type="checkbox" data-e="aktiv"${f.aktiv ? ' checked' : ''}>Kante zählt (aktiv)</label>
-      ${vgl}${SCHLUSS(U)}${json(h)}`;
+      ${vgl}${SCHLUSS(U)}${weg}${json(h)}`;
   }
   if (w.typ === 'merkmal') {
     const m = M.L('merkmale').find((x) => x.id === w.id);
@@ -251,7 +333,7 @@ function vEditor(D, U, M, K) {
       ${regler('kosten_falsch_nein', 'Ein falsches Nein kostet', f.kosten_falsch_nein, 0, 10, 1, zz(f.kosten_falsch_nein))}
       <p class="klein" id="grenze-text">Ja ab ${esc(grenze)} %.</p>
       ${zahlFeld('mindestdauer_s', 'Antwort wechselt erst, wenn sie so lange gilt', f.mindestdauer_s, 'Sekunden', 5)}
-      ${vgl}${SCHLUSS(U)}${listen}${json(n)}`;
+      ${vgl}${SCHLUSS(U)}${verknFeld(M, K, n.id)}${listen}${json(n)}`;
   }
   if (art === 'zustand' && E) {
     const wege = Object.keys(n.wege || {}).map((von) => `<span class="chip">${esc(von)} → ${esc((n.wege[von] || []).join(', ') || 'nirgends')}</span>`).join('');
@@ -266,6 +348,28 @@ function vEditor(D, U, M, K) {
   }
   return `${kopf}<p class="klein">Diese Knotenart lässt sich hier ansehen. Ändern geht über den KI-Dialog oder das Regelwerk.</p>${listen}${json(n)}${zu}`;
 }
+/* Einen anderen Knoten als Quelle anhängen: So entsteht das Netz von Hand. */
+function verknFeld(M, K, id) {
+  const zu = nachfolger(K, 'k:' + id), da = new Set(K.filter((k) => k.nach === 'k:' + id && k.typ === 'hinweis').map((k) => k.von));
+  const wahl = [...M.L('fragen').filter((x) => !zu.has('k:' + x.id) && !da.has('k:' + x.id)).map((x) => ['schluss.' + x.id, 'Antwort: ' + (x.name || x.id)]), ...M.L('merkmale').filter((x) => !da.has('m:' + x.id)).map((x) => ['merkmal.' + x.id, 'Merkmal: ' + (x.name || x.id)])];
+  if (!wahl.length) return '';
+  return `<div class="feld"><label class="fl" for="verkn">Auf einem anderen Knoten aufbauen</label><select id="verkn"><option value="">Knoten wählen …</option>${wahl.map(([q, n]) => `<option value="${esc(q)}">${esc(n)}</option>`).join('')}</select><div class="knoepfe"><button class="k" data-a="verknuepfen" data-id="${esc(id)}">Verknüpfen</button></div><p class="klein">Legt eine Kante von dem gewählten Knoten hierher an (+2, wenn er zutrifft). Das Gewicht stellst du danach ein.</p></div>`;
+}
+function verknEintrag(M, frage, quelle) {
+  const z = quelle.split('.')[1] || 'knoten', da = new Set(M.L('hinweise').map((h) => h.id));
+  let id = ('netz_' + z + '_' + frage).slice(0, 50).replace(/_+$/, '');
+  for (let i = 2; da.has(id); i++) id = id.slice(0, 46) + '_' + i;
+  return { id, frage, name: (quelle.startsWith('merkmal.') ? '' : 'Antwort: ') + (M.namen[z] || z), quelle, bedingung: { art: 'zustand_ist', wert: 'on' }, punkte: 2, punkte_nein: 0, herkunft: 'von Hand' };
+}
+/* Voraussetzung einer Kante als Auswahlwert („schluss.x|on“); null = zu besonders für die Auswahl. */
+function nwKode(M, h) {
+  const n = h.nur_wenn || [];
+  if (!n.length) return '';
+  if (n.length > 1) return null;
+  const z = ziel(n[0].quelle) || '', id = z.slice(2), bd = n[0].bedingung || { art: 'zustand_ist', wert: 'on' }, w = String(bd.wert);
+  if (!(z.startsWith('m:') || (z.startsWith('k:') && M.art[id] === 'frage')) || !['zustand_ist', 'zustand_nicht'].includes(bd.art) || !['on', 'off'].includes(w) || bd.attribut) return null;
+  return (z.startsWith('m:') ? 'merkmal.' : 'schluss.') + id + '|' + ((w === 'on') === (bd.art === 'zustand_ist') ? 'on' : 'off');
+}
 /* Entwurf des Regelwerks aus der offenen Bearbeitung (für den Nachrechner) und die Änderung zum Speichern. */
 function entwurfAenderung(D, U) {
   const E = U.entwurf, M = modell(D.netz);
@@ -275,6 +379,7 @@ function entwurfAenderung(D, U) {
     const felder = { punkte: E.f.punkte, punkte_nein: E.f.punkte_nein, gruppe: E.f.gruppe ? E.f.gruppe : null, aktiv: !!E.f.aktiv };
     const alt = (rw.hinweise || []).find((h) => h.id === E.id) || {};
     if (alt.bedingung && E.f.unschaerfe !== undefined) felder.bedingung = { ...alt.bedingung, unschaerfe: Math.max(0, E.f.unschaerfe || 0) };
+    if (typeof E.f.nw === 'string' && E.f.nw !== nwKode(M, alt)) { const [q, wert] = E.f.nw.split('|'), nid = q.split('.')[1]; felder.nur_wenn = E.f.nw ? [{ name: `${M.namen[nid] || nid} ${wert === 'on' ? 'trifft zu' : 'trifft nicht zu'}`, quelle: q, bedingung: { art: 'zustand_ist', wert } }] : []; }
     Object.assign(alt, felder);
     return { art: 'hinweis', eintrag_id: E.id, felder, regelwerk: rw, grund: 'Panel: Kante geändert' };
   }
@@ -289,8 +394,8 @@ function entwurfAenderung(D, U) {
 }
 function waehle(D, U, typ, id) {
   const M = modell(D.netz);
-  U.wahl = { typ, id }; U.entwurf = null;
-  if (typ === 'kante') { const h = M.L('hinweise').find((x) => x.id === id); if (h) U.entwurf = { typ, id, knoten: h.frage, f: { punkte: h.punkte, punkte_nein: h.punkte_nein || 0, gruppe: h.gruppe || '', aktiv: h.aktiv !== false } }; if (h && h.bedingung && /^zahl_/.test(h.bedingung.art)) U.entwurf.f.unschaerfe = h.bedingung.unschaerfe || 0; }
+  U.wahl = { typ, id }; U.entwurf = null; U.weg = null;
+  if (typ === 'kante') { const h = M.L('hinweise').find((x) => x.id === id); if (h) U.entwurf = { typ, id, knoten: h.frage, f: { punkte: h.punkte, punkte_nein: h.punkte_nein || 0, gruppe: h.gruppe || '', aktiv: h.aktiv !== false, nw: nwKode(M, h) } }; if (h && h.bedingung && /^zahl_/.test(h.bedingung.art)) U.entwurf.f.unschaerfe = h.bedingung.unschaerfe || 0; }
   else if (typ === 'knoten') {
     const n = M.knoten(id);
     if (n && M.art[id] === 'frage') U.entwurf = { typ: 'frage', id, knoten: id, f: { startwert: n.startwert || 0, kosten_falsch_ja: n.kosten_falsch_ja || 0, kosten_falsch_nein: n.kosten_falsch_nein || 0, mindestdauer_s: n.mindestdauer_s || 0 } };
@@ -573,11 +678,25 @@ tr:last-child td{border-bottom:0}td.r,th.r{text-align:right}
 .punkt{flex:none;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--hb-text2)}.punkt.z-ja{background:var(--hb-akzent);border-color:var(--hb-akzent)}.punkt.z-unb{background:var(--hb-warn);border-color:var(--hb-warn);border-radius:1px}
 .kn.sel{border-color:var(--hb-akzent);box-shadow:0 0 0 3px color-mix(in srgb,var(--hb-akzent) 25%,transparent)}
 .netz.hat-wahl .kn:not(.an){opacity:.4}
-.ka{fill:none;stroke:var(--hb-text2);stroke-width:1.1;opacity:.6}.ka-eingang{stroke-dasharray:3 3}.ka-tor{stroke-dasharray:7 3}.ka.aus{stroke-dasharray:1 4}
+.ka{fill:none;stroke:var(--hb-text2);stroke-width:1.1;opacity:.75}.ka-eingang{stroke-dasharray:3 3}.ka-tor{stroke-dasharray:7 3}.ka.aus{stroke-dasharray:1 4}
 .ka.an{stroke:var(--hb-akzent);stroke-width:2;opacity:1}.netz.hat-wahl .ka:not(.an){opacity:.15}
 .pille{cursor:pointer}.pille rect{fill:var(--hb-karte);stroke:var(--hb-text2)}.pille text{font-size:10.5px;fill:var(--hb-text);font-family:inherit}
 .pille.gr rect{stroke:var(--hb-akzent);stroke-dasharray:3 2}.pille.aus{opacity:.5}.pille:hover rect{stroke:var(--hb-akzent)}
 .pille.sel rect{fill:var(--hb-akzent);stroke:var(--hb-akzent)}.pille.sel text{fill:var(--hb-auf)}.netz.hat-wahl .pille:not(.an){opacity:.3}
+.gk{position:absolute;display:flex;flex-direction:column;background:var(--hb-karte);border:2px solid var(--hb-linie);border-radius:10px;overflow:hidden}
+.gk:hover{border-color:var(--hb-akzent)}.gk-merkmal{border-width:1px;border-style:dashed;background:var(--hb-flaeche)}.gk-zustand{border-radius:22px}.gk-ortsfrage{border-radius:10px 22px 22px 10px}
+.gk.sel{border-color:var(--hb-akzent);box-shadow:0 0 0 3px color-mix(in srgb,var(--hb-akzent) 25%,transparent)}.netz.hat-wahl .gk:not(.an){opacity:.4}
+.gk-kopf{flex:1;min-height:40px;text-align:left;background:none;border:0;color:var(--hb-text);font:inherit;cursor:pointer;padding:4px 10px;display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:0}
+.gk-zustand .gk-kopf,.gk-zustand .gk-punkte{padding-inline:16px}
+.gk-punkte{display:flex;flex-wrap:wrap;gap:3px;padding:0 9px 6px}
+.sp{flex:none;width:14px;height:14px;padding:0;border-radius:50%;border:1.5px solid var(--hb-text2);background:var(--hb-karte);cursor:pointer;display:inline-block}
+.sp:hover,.sp.sel{box-shadow:0 0 0 2.5px color-mix(in srgb,var(--hb-akzent) 45%,transparent)}
+.sp-pos{background:var(--hb-akzent);border-color:var(--hb-akzent)}.sp-neg{background:var(--hb-gegen);border-color:var(--hb-gegen)}
+.sp-ruht{border-style:dashed}.sp-unb{background:var(--hb-warn);border-color:var(--hb-warn);border-radius:2px}.sp-aus{opacity:.35}
+.legende b.sp{width:11px;height:11px;cursor:default}.legende i.lg-nw{width:22px;height:0;border-top:2px dashed var(--hb-text2);border-radius:0}
+.ka.pos{stroke:var(--hb-akzent)}.ka.neg{stroke:var(--hb-gegen)}.ka-nurwenn{stroke-dasharray:6 4}
+.ka.spitze{fill:var(--hb-text2);stroke-width:1!important;stroke-dasharray:none}.ka.spitze.pos{fill:var(--hb-akzent)}.ka.spitze.neg{fill:var(--hb-gegen)}.ka.spitze.an{fill:var(--hb-akzent)}
+.pille-nurwenn rect{stroke-dasharray:4 3}
 .editor{position:sticky;top:12px}@media (max-width:980px){.editor{position:static}}
 .regler{display:flex;flex-direction:column;gap:2px}.regler label,.fl{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--hb-text2)}
 .regler output{color:var(--hb-text);font-weight:500;font-size:14px}input[type=range]{width:100%;accent-color:var(--hb-akzent);margin:2px 0}
@@ -628,6 +747,7 @@ class HomeBrainPanel extends Basis {
       s.addEventListener('keydown', (ev) => { const g = ev.target.closest && ev.target.closest('g.pille'); if (g && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); this._aktion(g.dataset); } });
       s.addEventListener('keydown', (ev) => { if (ev.target && ev.target.id === 'ki-text' && ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); this._aktion({ a: 'ki-senden' }); } });
       s.addEventListener('input', (ev) => this._eingabe(ev));
+      s.addEventListener('change', (ev) => { if (ev.target && ev.target.tagName === 'SELECT' && ev.target.dataset.e) this._eingabe(ev); });
     }
     if (this.classList) this.classList.toggle('schmal', !!this._narrow);
     this._takt = setInterval(() => this._auto(), 30000);
@@ -675,12 +795,12 @@ class HomeBrainPanel extends Basis {
     if (t.dataset && t.dataset.ki) { U.ki[t.dataset.ki] = t.type === 'checkbox' ? t.checked : t.value; if (!['antwortText', 'dienst'].includes(t.dataset.ki)) U.ki.anfrage = null; return; }
     const e = t.dataset && t.dataset.e, E = U.entwurf;
     if (!e || !E) return;
-    const v = t.type === 'checkbox' ? t.checked : t.type === 'text' ? t.value : parseFloat(t.value);
+    const v = t.type === 'checkbox' ? t.checked : t.type === 'text' || t.tagName === 'SELECT' ? t.value : parseFloat(t.value);
     if (typeof v === 'number' && isNaN(v)) return;
     E.vergleich = null;
     if (e.startsWith('b:')) { const [, i, f] = e.split(':'); E.f.beobachtungen[+i][f] = v; } else E.f[e] = v;
     const o = this.shadowRoot.getElementById('o-' + e);
-    if (o) o.textContent = e.startsWith('b:') ? Math.round(v * 100) + ' %' : e.startsWith('kosten') ? zz(v) : pkt(v);
+    if (o && typeof v === 'number') o.textContent = e.startsWith('b:') ? Math.round(v * 100) + ' %' : e.startsWith('kosten') ? zz(v) : pkt(v);
     const g = this.$('#grenze-text');
     if (g && E.typ === 'frage') { const f = E.f; g.textContent = f.kosten_falsch_ja > 0 && f.kosten_falsch_nein > 0 ? `Ja ab ${Math.min(98, Math.max(2, Math.round((100 * f.kosten_falsch_ja) / (f.kosten_falsch_ja + f.kosten_falsch_nein) + 5)))} %.` : 'Es gelten die festen Grenzen.'; }
   }
@@ -713,7 +833,9 @@ class HomeBrainPanel extends Basis {
       case 'rueck': U.rueck = U.rueck === d.id ? null : d.id; break;
       case 'melden': return this._mit('melden', async () => { await this.ws({ type: 'homebrain/melden', knoten: d.id, wert: d.wert }); U.rueck = null; await this.lade(); this.melde('Rückmeldung gespeichert. Sie steht als Prüfpunkt unter „Messen“.'); });
       case 'wahl': U.reiter = 'netz'; waehle(D, U, d.typ, d.id); this.zeichne(); if (typeof window !== 'undefined' && window.innerWidth <= 980) { const e = this.$('#editor'); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'start' }); } return;
-      case 'schliessen': U.wahl = null; U.entwurf = null; break;
+      case 'schliessen': U.wahl = null; U.entwurf = null; U.weg = null; break;
+      case 'verknuepfen': { const sel = this.$('#verkn'), q = sel && sel.value; if (!q) { this.melde('Bitte zuerst einen Knoten wählen.'); return; } return this._mit('speichern', async () => { const e = verknEintrag(modell(D.netz), d.id, q); await this.ws({ type: 'homebrain/hinzufuegen', art: 'hinweis', eintrag: e, grund: 'Panel: Knoten verknüpft' }); await this._gespeichert('Verknüpft. Das Gewicht lässt sich jetzt einstellen.'); waehle(D, U, 'kante', e.id); }); }
+      case 'kante-weg': { if (!d.ja) { U.weg = d.id || null; break; } return this._mit('speichern', async () => { await this.ws({ type: 'homebrain/entfernen', art: 'hinweis', eintrag_id: d.id, grund: 'Panel: Kante entfernt' }); U.wahl = null; U.entwurf = null; U.weg = null; await this._gespeichert('Kante entfernt. Rücknahme unter „Verlauf“.'); }); }
       case 'pruefen': return this._mit('pruefen', async () => { const x = entwurfAenderung(D, U); if (!x) return; try { const r = await this.ws({ type: 'homebrain/nachrechnen', tage: 7, regelwerk: x.regelwerk }); U.entwurf.vergleich = r.vergleich || {}; U.entwurf.fehler = null; } catch (err) { U.entwurf.fehler = 'Nachrechnen ging nicht: ' + ((err && err.message) || err); } });
       case 'uebernehmen': return this._mit('speichern', async () => { const x = entwurfAenderung(D, U); if (!x) return; await this.ws({ type: 'homebrain/aendern', art: x.art, eintrag_id: x.eintrag_id, felder: x.felder, grund: x.grund }); await this._gespeichert('Übernommen. Rücknahme unter „Verlauf“.'); });
       case 'nachrechnen': return this._mit('nach', async () => { D.nach = await this.ws({ type: 'homebrain/nachrechnen', tage: 7 }); });
@@ -745,4 +867,4 @@ class HomeBrainPanel extends Basis {
   }
 }
 if (typeof customElements !== 'undefined' && !customElements.get('homebrain-panel')) customElements.define('homebrain-panel', HomeBrainPanel);
-if (typeof globalThis !== 'undefined' && globalThis.__HOMEBRAIN_TEST__) globalThis.__HOMEBRAIN_TEST__ = { kiNachricht, kiBasis, kiText, ANSICHT, neuerZustand, waehle, entwurfAenderung, kandidatEintrag, modell, kanten, HomeBrainPanel };
+if (typeof globalThis !== 'undefined' && globalThis.__HOMEBRAIN_TEST__) globalThis.__HOMEBRAIN_TEST__ = { kiNachricht, kiBasis, kiText, ANSICHT, neuerZustand, waehle, entwurfAenderung, kandidatEintrag, modell, kanten, netzGraf, verknEintrag, nwKode, nwText, HomeBrainPanel };

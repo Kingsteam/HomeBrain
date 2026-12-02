@@ -146,6 +146,7 @@ class FragenStand:
             "seit": self.zustand.seit.isoformat(),
             "hinweise": [
                 {
+                    "id": b.hinweis.id,
                     "name": b.hinweis.name,
                     "quelle": b.hinweis.quelle,
                     "trifft_zu": b.trifft_zu,

@@ -59,6 +59,12 @@ input_boolean:
     name: Taste in Raum A
   stuhl:
     name: Stuhl belegt (noch nicht im Netz)
+  zone_sofa_a:
+    name: Zone Sofa Raum A
+  fernseher:
+    name: Fernseher läuft
+  bett:
+    name: Bett belegt
 input_number:
   helligkeit_a:
     name: Helligkeit Raum A
@@ -99,6 +105,10 @@ REGELWERK = {
             "kosten_falsch_ja": 3,
             "kosten_falsch_nein": 1,
         },
+        # Ein kleines Netz: Jede Frage baut auf der davor auf, Sensoren zählen nur, wenn es passt.
+        {"id": "sitzt_sofa", "name": "Sitzt jemand auf dem Sofa", "startwert": -1, "mindest_hinweise": 0},
+        {"id": "sieht_fern", "name": "Sieht jemand fern", "startwert": -1, "mindest_hinweise": 0},
+        {"id": "schlaeft", "name": "Schläft jemand", "startwert": -1, "mindest_hinweise": 0},
     ],
     "hinweise": [
         {
@@ -134,6 +144,73 @@ REGELWERK = {
             "bedingung": {"art": "zustand_nicht", "wert": "on", "attribut": "sender_am_tier"},
             "punkte": 5,
             "punkte_nein": -3,
+        },
+        {
+            "id": "sofa_raum",
+            "frage": "sitzt_sofa",
+            "name": "Mensch in Raum A",
+            "quelle": "schluss.mensch_raum_a",
+            "punkte": 1,
+            "punkte_nein": -4,
+        },
+        {
+            "id": "sofa_zone",
+            "frage": "sitzt_sofa",
+            "name": "Zone Sofa belegt",
+            "quelle": "input_boolean.zone_sofa_a",
+            "punkte": 3,
+            "punkte_nein": -2,
+            "nur_wenn": [{"name": "Mensch in Raum A", "quelle": "schluss.mensch_raum_a"}],
+        },
+        {
+            "id": "fern_sofa",
+            "frage": "sieht_fern",
+            "name": "Jemand sitzt auf dem Sofa",
+            "quelle": "schluss.sitzt_sofa",
+            "punkte": 1,
+            "punkte_nein": -3,
+        },
+        {
+            "id": "fern_an",
+            "frage": "sieht_fern",
+            "name": "Fernseher läuft",
+            "quelle": "input_boolean.fernseher",
+            "punkte": 3,
+            "punkte_nein": -4,
+            "nur_wenn": [{"name": "Jemand sitzt auf dem Sofa", "quelle": "schluss.sitzt_sofa"}],
+        },
+        {
+            "id": "schlaf_nacht",
+            "frage": "schlaeft",
+            "name": "Bett belegt in der Nacht",
+            "quelle": "input_boolean.bett",
+            "punkte": 4,
+            "punkte_nein": -3,
+            "gruppe": "bett",
+            "nur_wenn": [{"name": "Nacht", "quelle": "merkmal.nacht"}],
+        },
+        {
+            "id": "schlaf_tag",
+            "frage": "schlaeft",
+            "name": "Bett belegt am Tag",
+            "quelle": "input_boolean.bett",
+            "punkte": 1.5,
+            "punkte_nein": -3,
+            "gruppe": "bett",
+            "nur_wenn": [
+                {
+                    "name": "nicht Nacht",
+                    "quelle": "merkmal.nacht",
+                    "bedingung": {"art": "zustand_ist", "wert": "off"},
+                }
+            ],
+        },
+        {
+            "id": "schlaf_fern",
+            "frage": "schlaeft",
+            "name": "Jemand sieht fern",
+            "quelle": "schluss.sieht_fern",
+            "punkte": -3,
         },
     ],
     "zustaende": [
