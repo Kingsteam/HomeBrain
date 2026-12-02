@@ -14,13 +14,21 @@ from custom_components.homebrain import websocket as ws
 from custom_components.homebrain.anonym import (
     Schluessel,
     bereinige_text,
+    fehler_anonym,
     katalog_anonym,
     pruefpunkte_anonym,
     regelwerk_anonym,
 )
 from custom_components.homebrain.bewertung import ablation, bewerte_kanten, kandidaten, quellen_statistik
 from custom_components.homebrain.katalog import baue_katalog
-from custom_components.homebrain.ki import baue_anfrage, baue_entwurf, katalog_tabelle, lies_antwort
+from custom_components.homebrain.ki import (
+    AntwortFehler,
+    baue_anfrage,
+    baue_entwurf,
+    katalog_tabelle,
+    lies_antwort,
+    lies_antwort_genau,
+)
 from custom_components.homebrain.nachrechner import Meldung
 from custom_components.homebrain.regelwerk import Regelwerk
 from custom_components.homebrain.schema import regelwerk_schema
@@ -122,7 +130,7 @@ def test_regelwerk_geht_ohne_namen_hinaus_und_kommt_gleich_zurueck():
     anonym = regelwerk_anonym(s_, daten.to_dict())
     _ohne_geheimes(anonym)
     # technische Schlüssel statt Kennungen, das Format bleibt lesbar
-    assert anonym["fragen"][0]["id"] == "f01" and anonym["fragen"][0]["name"] == ""
+    assert anonym["fragen"][0]["id"] == "f01" and anonym["fragen"][0]["name"] == "schläft"  # ohne Person
     assert (
         anonym["hinweise"][0]["quelle"].startswith("q") and anonym["hinweise"][1]["quelle"] == "merkmal.m01"
     )
@@ -539,7 +547,9 @@ async def test_ki_anfrage_ueber_websocket_ist_anonym(hass, setup, hass_ws_client
     await client.send_json_auto_id({"type": "homebrain/ki/antwort", "text": json.dumps(antwort)})
     e = (await client.receive_json())["result"]
     assert e["erklaerung"] == "„Erika schläft“ wird vorsichtiger."
-    assert e["aenderungen"] == [{"aktion": "aendern", "art": "hinweis", "id": "erika_handy"}]
+    assert e["aenderungen"] == [
+        {"aktion": "aendern", "art": "hinweis", "id": "erika_handy", "name": "Handy von Erika lädt"}
+    ]
     assert e["entwurf"]["hinweise"][0]["punkte"] == 1
     await client.send_json_auto_id({"type": "homebrain/regelwerk/get"})
     assert (await client.receive_json())["result"]["hinweise"][0]["punkte"] == 2
@@ -663,13 +673,37 @@ async def test_dialog_mit_vorgeschlagener_messgroesse_und_entwurf(hass, setup, h
     antwort = {"aendern": [{"art": "hinweis", "id": kante, "felder": {"punkte": -1}}]}
     await client.send_json_auto_id({"type": "homebrain/ki/antwort", "text": json.dumps(antwort)})
     e2 = (await client.receive_json())["result"]
-    assert e2["aenderungen"] == [{"aktion": "aendern", "art": "hinweis", "id": "sofa_belegt"}]
+    assert [(a["aktion"], a["id"]) for a in e2["aenderungen"]] == [("aendern", "sofa_belegt")]
     assert e2["entwurf"]["hinweise"][-1]["punkte"] == -1
     await client.send_json_auto_id({"type": "homebrain/regelwerk/get"})
     assert len((await client.receive_json())["result"]["hinweise"]) == 2  # das geltende Netz ist unberührt
 
     await client.send_json_auto_id(anfrage | {"basis": {"fragen": [{"id": "x"}], "hinweise": [{"id": "y"}]}})
     assert (await client.receive_json())["error"]["code"] == "ungueltig"
+
+    # Runde 3: Ein Entwurf MIT Fehlern bleibt Grundlage. Die KI bekommt ihn samt Fehlerliste.
+    antwort = {
+        "hinzufuegen": {
+            "hinweise": [{"id": "h_falsch", "frage": "f99", "quelle": "merkmal.m77", "punkte": 2}]
+        }
+    }
+    await client.send_json_auto_id({"type": "homebrain/ki/antwort", "text": json.dumps(antwort)})
+    e3 = (await client.receive_json())["result"]
+    assert e3["entwurf"] and any("f99" in f for f in e3["fehler"])
+    await client.send_json_auto_id(anfrage | {"basis": e3["entwurf"]})
+    r = (await client.receive_json())["result"]
+    assert "## Fehler im Entwurf" in r["anfrage"] and "gibt es nicht" in r["anfrage"]
+    for wort in GEHEIM:
+        assert wort not in r["anfrage"], wort
+    kante = next(k for k, v in hass.data["homebrain_ki"][0].her.items() if v == "h_falsch")
+    await client.send_json_auto_id(
+        {
+            "type": "homebrain/ki/antwort",
+            "text": json.dumps({"entfernen": [{"art": "hinweise", "id": kante}]}),
+        }
+    )
+    e4 = (await client.receive_json())["result"]
+    assert e4["fehler"] == [] and all(h["id"] != "h_falsch" for h in e4["entwurf"]["hinweise"])
 
 
 async def test_eigene_woerter_fuer_die_bezeichnung(hass, setup, hass_ws_client, monkeypatch):
@@ -734,5 +768,128 @@ def test_voraussetzung_geht_nur_umgeschluesselt_hinaus():
     text = json.dumps(aus, ensure_ascii=False).lower()
     assert "erika" not in text and "nur_wenn" in text
     nw = aus["hinweise"][0]["nur_wenn"][0]
-    assert nw["quelle"] == "schluss." + s.hin["erika_daheim"] and nw["name"] == ""
+    assert nw["quelle"] == "schluss." + s.hin["erika_daheim"] and nw["name"] == "ist daheim"
     assert s.zurueck(aus)["hinweise"][0]["nur_wenn"][0]["quelle"] == "schluss.erika_daheim"
+
+
+def test_netz_fuer_die_ki_mit_harmlosen_namen_und_knapp():
+    """Die KI muss wissen, was ein Knoten bedeutet: harmlose Wörter statt leerer Namen, ohne Vorgabewerte."""
+    echt = Regelwerk.from_dict(persoenliches_regelwerk()).to_dict()
+    s_ = Schluessel()
+    orte = {"Kinderzimmer": s_.gib("kinderzimmer", "r"), "Erika": s_.gib("person:Erika", "p")}
+    netz = regelwerk_anonym(s_, echt, orte, (), knapp=True)
+    _ohne_geheimes(netz)
+    assert netz["fragen"][0]["name"] == "p01 schläft" and "beschreibung" not in netz["fragen"][0]
+    assert netz["merkmale"][0]["name"] == "p01 tür war offen"
+    kante = netz["hinweise"][0]
+    assert "aktiv" not in kante and "lernbar" not in kante and kante["punkte"] == 2  # Vorgaben fehlen
+    assert "seit_mindestens_s" not in kante["bedingung"] and kante["bedingung"]["art"]
+    # Der Rückweg bleibt: Aus dem knappen Netz wird wieder ein gültiges Regelwerk mit echten Kennungen
+    zurueck = Regelwerk.from_dict(s_.zurueck(netz))
+    assert zurueck.validate() == [] and zurueck.fragen[0].id == "erika_schlaeft"
+    assert fehler_anonym(s_, ["Hinweis 'erika_handy': Frage 'erika_wacht' gibt es nicht"]) == [
+        "Hinweis 'h01': Frage 's02' gibt es nicht"
+    ]
+
+
+def test_abgeschnittene_antwort_wird_gerettet():
+    """Zu lange Antworten schneidet der Dienst ab: Der vollständige Anfang zählt trotzdem."""
+    ganz = {
+        "erklaerung": 'Eine Kante mit } und " im Text.',
+        "hinzufuegen": {
+            "hinweise": [
+                {"id": "a1", "frage": "f01", "quelle": "merkmal.m01", "punkte": 1},
+                {"id": "a2", "frage": "f01", "quelle": "merkmal.m01", "punkte": 2, "gruppe": "x"},
+            ]
+        },
+    }
+    zaun = "`" * 3
+    text = zaun + "json\n" + json.dumps(ganz, ensure_ascii=False)
+    assert lies_antwort_genau(text + "\n" + zaun) == (ganz, False)
+    halb, abgeschnitten = lies_antwort_genau(text[: text.index('"a2"') + 20])
+    assert abgeschnitten and [h["id"] for h in halb["hinzufuegen"]["hinweise"]] == ["a1"]
+    assert halb["erklaerung"] == ganz["erklaerung"]
+    kaputte = (("", "leere"), ("Das kann ich nicht.", "Text statt"), ('{"erklaerung": "ab', "bricht"))
+    for kaputt, wort in kaputte:
+        try:
+            lies_antwort_genau(kaputt)
+        except AntwortFehler as err:
+            assert wort in str(err)
+            continue
+        raise AssertionError(kaputt)
+    echt = Regelwerk.from_dict(persoenliches_regelwerk()).to_dict()
+    s_ = Schluessel()
+    regelwerk_anonym(s_, echt)
+    e = baue_entwurf(echt, halb, s_, abgeschnitten=True)
+    assert e["abgeschnitten"] and e["fehler"] == [] and e["entwurf"]["hinweise"][-1]["id"] == "a1"
+
+
+def test_entwurf_nimmt_was_geht_und_verzeiht_kleinigkeiten():
+    """Was die KI oft falsch macht, soll kein Fehler sein; echte Fehler treffen nur den einen Baustein."""
+    echt = Regelwerk.from_dict(persoenliches_regelwerk()).to_dict()
+    s_ = Schluessel()
+    regelwerk_anonym(s_, echt)
+    M01 = "merkmal.m01"
+    antwort = {
+        "hinzufuegen": {
+            "fragen": [{"id": "f01", "name": "schläft", "startwert": -2}],  # gibt es schon: ändern
+            "hinweise": [
+                {"id": "gut", "frage": "f01", "quelle": "merkmal.m01", "punkte": 1},
+                {"id": "ohne_frage", "quelle": "merkmal.m01", "punkte": 1},  # Pflichtfeld fehlt
+            ],
+        },
+        "aendern": [
+            {"art": "Hinweise", "id": "h01", "punkte": 1.5},  # Listenname, Felder ohne „felder“
+            {
+                "art": "hinweis",
+                "id": "neu_per_aendern",
+                "felder": {"frage": "f01", "quelle": M01, "punkte": 1},
+            },
+        ],
+    }
+    e = baue_entwurf(echt, antwort, s_)
+    assert [(a["aktion"], a["id"]) for a in e["aenderungen"]] == [
+        ("aendern", "erika_schlaeft"),
+        ("hinzufuegen", "gut"),
+        ("aendern", "erika_handy"),
+        ("hinzufuegen", "neu_per_aendern"),
+    ]
+    assert len(e["fehler"]) == 1 and "ohne_frage" in e["fehler"][0] and "frage" in e["fehler"][0]
+    neu = Regelwerk.from_dict(e["entwurf"])
+    assert neu.validate() == []
+    assert neu.fragen[0].name == "Erika schläft" and neu.fragen[0].startwert == -2  # Name bleibt
+    assert {h.id: h.punkte for h in neu.hinweise}["erika_handy"] == 1.5
+    # Als Liste mit „art“ statt nach Listen geordnet
+    e = baue_entwurf(echt, {"hinzufuegen": [{"art": "hinweis", **antwort["hinzufuegen"]["hinweise"][0]}]}, s_)
+    assert e["fehler"] == [] and [a["id"] for a in e["aenderungen"]] == ["gut"]
+
+
+def test_anfrage_nennt_fehler_im_entwurf():
+    netz, fehler = {"fragen": []}, ["Hinweis 'h01': kaputt"]
+    text = baue_anfrage("Ziel", [], [], {}, netz, ist_entwurf=True, entwurf_fehler=fehler)
+    assert "## Fehler im Entwurf" in text and "- Hinweis 'h01': kaputt" in text
+    assert "## Fehler im Entwurf" not in baue_anfrage("Ziel", [], [], {}, netz, entwurf_fehler=fehler)
+
+
+async def test_unlesbare_antwort_einmal_nachfassen(hass, setup, hass_ws_client, monkeypatch):
+    """Leere oder abgebrochene Antwort: einmal von selbst nachfassen, sonst erklären, was hilft."""
+    from homeassistant.core import SupportsResponse
+
+    await _bereit(hass, setup, monkeypatch)
+    antworten = ["", json.dumps({"rueckfrage": "Welcher Raum?"}), '{"erklaerung": "ab', "Tut mir leid."]
+    gesehen: list[str] = []
+
+    async def dienst(call):
+        gesehen.append(call.data["instructions"])
+        return {"data": antworten[len(gesehen) - 1]}
+
+    hass.services.async_register("ai_task", "generate_data", dienst, supports_response=SupportsResponse.ONLY)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "homebrain/ki/senden", "ziel": "Schläft jemand?"})
+    r = await client.receive_json()
+    assert r["success"] and r["result"]["rueckfrage"] == "Welcher Raum?"
+    assert len(gesehen) == 2 and "Deine letzte Antwort war nicht lesbar" in gesehen[1]
+    await client.send_json_auto_id({"type": "homebrain/ki/senden", "ziel": "Schläft jemand?"})
+    r = await client.receive_json()
+    assert r["error"]["code"] == "ungueltig" and "Maximum tokens" in r["error"]["message"]
+    assert len(gesehen) == 4

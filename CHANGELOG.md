@@ -9,11 +9,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 - **Von Hand verknüpfen:** An einer Frage „Auf einem anderen Knoten aufbauen“ (legt eine Kante von einer anderen Antwort oder einem Merkmal an). An einer Kante „Zählt nur, wenn …“ (Voraussetzung wählen) und „Kante entfernen“. Zur Auswahl steht nur, was keinen Kreis ergibt.
 - Die Anleitung für die KI erklärt Voraussetzungen und verlangt wenige, begründete Verbindungen statt vieler Sensoren an einem Knoten.
 - Beispiel-Regelwerk der Test-Instanz als kleines Netz (Raum, Sofa, Fernsehen, Schlafen).
+### Neu: KI-Dialog, der mit Fehlern umgehen kann
+- **Die KI erfährt, was ein Knoten bedeutet.** Bisher gingen alle Namen im bestehenden Netz leer hinaus: Die KI sah nur `f01`, `h03` und musste raten. Jetzt bekommt jeder Baustein eine Beschreibung aus harmlosen Wörtern (wie bei den Sensoren seit 0.8.1: Wortliste, Räume und Personen als Schlüssel, alles andere bleibt im Haus).
+- **Korrektur baut auf dem fehlerhaften Entwurf auf.** Bisher wurde ein Vorschlag mit Fehlern ganz verworfen; die KI sah ihren eigenen Vorschlag nicht mehr, baute alles neu und machte denselben Fehler wieder. Jetzt wird jeder Baustein einzeln versucht: Was geht, bleibt im Entwurf. In der nächsten Runde bekommt die KI den Entwurf und darunter die genaue Fehlerliste („Fehler im Entwurf“) und bessert nur aus.
+- **Abgeschnittene Antworten gehen nicht mehr verloren.** Erlaubt der KI-Dienst nur kurze Antworten (Home Assistant: 3000 Tokens in der Voreinstellung), bricht ein längerer Vorschlag mittendrin ab. HomeBrain verwertet den vollständigen Anfang, sagt das dazu und bietet „KI weitermachen lassen“ an.
+- **Einmal von selbst nachfassen:** Ist eine Antwort leer oder gar nicht lesbar, fragt HomeBrain einmal nach (kürzer, nur JSON). Klappt auch das nicht, steht im Gespräch in einfachen Worten, was los ist und was hilft, statt einer technischen Meldung.
+- **Kürzere Anfragen und Antworten:** Im Netz für die KI fehlen Felder auf Vorgabewert (etwa 40 % weniger Text); die KI soll sie ebenfalls weglassen und je Runde höchstens etwa acht Bausteine vorschlagen.
+- **Verzeiht Kleinigkeiten:** „hinzufügen“ mit einer Kennung, die es schon gibt, gilt als Änderung; „ändern“ für etwas, das es noch nicht gibt, legt es an; Listenname statt Art (`hinweise`), Felder neben statt in `felder`. Namen, die der Bewohner vergeben hat, benennt die KI nicht um.
+- Fehler und unlesbare Antworten stehen als Warnung im Protokoll von Home Assistant (nur Schlüssel, keine Namen).
+- Die Liste der Änderungen nennt den Namen des Bausteins, nicht nur die Kennung.
 ### Geändert
 - Antworten nennen je Hinweis die Kennung (`id`), bei Kanten mit Voraussetzung zusätzlich `ruht` und `anteil`.
 - Schema: `hinweise[].nur_wenn`.
 ### Hinweis
 - Bestehende Regelwerke rechnen unverändert: Ohne `nur_wenn` ändert sich nichts.
+- Getestet mit simulierten Geräten und einer nachgestellten KI, nicht im echten Haus und nicht mit dem KI-Dienst des Hauses.
+- Ein schwaches Modell bleibt ein schwaches Modell: Für den KI-Dialog lohnt ein starkes Modell und eine höhere Grenze für die Antwortlänge.
 - Getestet mit simulierten Geräten, nicht im echten Haus.
 
 ## [0.8.1] - 2026-12-02

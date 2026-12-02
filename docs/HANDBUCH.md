@@ -81,6 +81,11 @@ Panel „HomeBrain“, Reiter „KI-Dialog“.
 3. **Messgröße dazunehmen:** Wenn ein bestimmter Sensor helfen würde, den Knopf drücken, nach Name oder Entität suchen, antippen. Der Sensor hängt dann an der Nachricht. Am besten dazuschreiben, wofür er gut ist („Wenn die Zone am Sofa belegt ist, sitzt jemand“).
 4. „Nachrechnen“ zeigt, was der Vorschlag an den letzten sieben Tagen geändert hätte. „Übernehmen“ speichert ihn. Rücknahme unter „Verlauf“.
 
-Die KI bekommt keine Namen. Zu jedem Sensor erfährt sie Art, Raum (als Schlüssel) und eine Beschreibung aus harmlosen Wörtern wie „Zone“, „Sofa“, „Tür“. Unter „Was geht an die KI?“ steht der genaue Text und je Sensor, was die KI sieht und was im Haus bleibt. Fehlt dort ein harmloses Wort (zum Beispiel der Name einer Zone), kann man es im Feld darunter erlauben. Keine Namen von Personen eintragen.
+**Wenn etwas nicht klappt (ab 0.9):**
+- **„Das ging nicht“ unter einem Vorschlag:** Einzelne Bausteine der KI waren falsch. Was ging, ist gemerkt. „KI um Korrektur bitten“ schickt der KI ihren Entwurf und genau diese Fehler; sie bessert nur aus, statt von vorn zu beginnen.
+- **„Die Antwort der KI war zu lang und wurde abgeschnitten“:** Der KI-Dienst erlaubt nur eine begrenzte Antwortlänge. Der Anfang ist verwertet; „KI weitermachen lassen“ holt den Rest. Auf Dauer hilft, beim KI-Dienst eine längere Antwort zu erlauben (Home Assistant: Einstellungen, Geräte und Dienste, beim KI-Dienst den Eintrag „AI Task“ öffnen, „Empfohlene Einstellungen“ abwählen, „Maximum tokens“ höher stellen) oder ein stärkeres Modell zu wählen.
+- **„Noch keine Antwort“ mit einer Erklärung:** Die KI hat leer oder unlesbar geantwortet, auch beim zweiten Versuch (HomeBrain fragt einmal von selbst nach). Die Bitte in kleinere Schritte teilen oder einen anderen KI-Dienst wählen.
+
+Die KI bekommt keine Namen. Auch vom bestehenden Netz sieht sie statt der Namen nur harmlose Wörter. Zu jedem Sensor erfährt sie Art, Raum (als Schlüssel) und eine Beschreibung aus harmlosen Wörtern wie „Zone“, „Sofa“, „Tür“. Unter „Was geht an die KI?“ steht der genaue Text und je Sensor, was die KI sieht und was im Haus bleibt. Fehlt dort ein harmloses Wort (zum Beispiel der Name einer Zone), kann man es im Feld darunter erlauben. Keine Namen von Personen eintragen.
 
 Unter „Einstellungen“ wählt man den KI-Dienst und ob das bestehende Netz und ein Datenauszug mitgehen. Ohne KI-Dienst: Anfrage kopieren, einer KI geben, Antwort einfügen.

@@ -9,7 +9,6 @@ selbst: Der Entwurf geht wie jede Änderung durch Prüfung, Nachrechner und Verl
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
 from . import aenderungen as ae
@@ -98,9 +97,20 @@ vorhanden, wie gut die Quelle an sicheren Momenten zur Wahrheit passte. Ist unkl
 gemeint ist oder welcher Zustand etwas bedeutet, stelle eine rueckfrage. Hältst du die Quelle für
 ungeeignet, baue sie nicht ein und sage in der erklaerung ehrlich, warum.
 
+So liest du das Netz: „name“ ist bei bestehenden Bausteinen nur eine Beschreibung in harmlosen
+Wörtern (der echte Name bleibt im Haus); fehlt er, sagen dir Quelle und Kanten, was der Knoten
+bedeutet. Felder, die fehlen, stehen auf ihrem Vorgabewert. Lass sie in deiner Antwort ebenfalls
+weg: Die Länge deiner Antwort ist begrenzt, eine zu lange Antwort wird abgeschnitten und ist dann
+verloren. Schlage deshalb je Runde höchstens etwa acht Bausteine vor und sage in der erklaerung,
+was du in der nächsten Runde ergänzen würdest. Neuen Bausteinen gibst du einen kurzen „name“ in
+einfachen Wörtern.
+
 Das Gespräch geht über mehrere Runden. Steht über dem Netz „Entwurf“, dann ist das dein letzter
-Vorschlag, noch nicht übernommen: Ändere ihn weiter (aendern, entfernen, hinzufuegen), statt alles
-neu anzulegen. Meldet das Gespräch Fehler zu deinem Vorschlag, behebe genau diese.
+Vorschlag, noch nicht übernommen. Er enthält schon alles, was aus deinen Antworten angenommen
+wurde: Ändere ihn weiter (aendern, entfernen, hinzufuegen), statt etwas noch einmal anzulegen.
+Steht darunter „Fehler im Entwurf“, dann behebe zuerst genau diese Fehler, jeden einzeln, und
+lasse alles andere, wie es ist: mit „aendern“ nur die falschen Felder, mit „entfernen“, was nicht
+zu retten ist. Einen Fehler behebst du nicht, indem du denselben Vorschlag wiederholst.
 
 Antworte NUR mit einem JSON-Objekt:
 {"rueckfrage": "eine Frage an den Bewohner oder null",
@@ -110,7 +120,9 @@ Antworte NUR mit einem JSON-Objekt:
  "aendern": [{"art": "hinweis", "id": "…", "felder": {}}],
  "entfernen": [{"art": "hinweis", "id": "…"}],
  "messpunkte_fehlen": ["welcher Sensor fehlt und wofür"]}
-Ist noch etwas unklar, stelle eine rueckfrage und lasse die Listen leer."""
+„art“ ist eines von: frage, hinweis, merkmal, zustand, anker, gewohnheit, ortsfrage, orthinweis.
+Kein Text vor oder nach dem JSON, keine Kommentare. Ist noch etwas unklar, stelle eine rueckfrage
+und lasse die Listen leer."""
 
 KATALOG_SPALTEN = (
     "quelle", "bereich", "domaene", "geraeteklasse", "plattform", "bezeichnung", "einheit", "aktuell",
@@ -153,6 +165,7 @@ def baue_anfrage(
     *,
     vorschlaege: list[dict[str, Any]] | None = None,
     ist_entwurf: bool = False,
+    entwurf_fehler: list[str] | None = None,
 ) -> str:
     """Der ganze Text für die KI. Alle Teile sind schon umgeschlüsselt."""
 
@@ -176,6 +189,11 @@ def baue_anfrage(
             else "## Bestehendes Netz"
         )
         teile.append(titel + "\n" + knapp(netz))
+        if ist_entwurf and entwurf_fehler:
+            teile.append(
+                "## Fehler im Entwurf (behebe genau diese, sonst lässt er sich nicht übernehmen)\n"
+                + "\n".join(f"- {f}" for f in entwurf_fehler)
+            )
     if auszug is not None:
         teile.append(
             "## Datenauszug (Prüfpunkte ohne Datum, Kennzahlen, Sensor-Gesundheit, Bewertung der Kanten, "
@@ -185,29 +203,92 @@ def baue_anfrage(
     return "\n\n".join(teile)
 
 
-def lies_antwort(text: str) -> dict[str, Any]:
-    """Das JSON-Objekt aus der Antwort der KI holen (auch wenn Text oder ``` darum steht)."""
-    text = text.strip()
-    if (m := re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)) is not None:
-        text = m.group(1)
-    else:
-        a, b = text.find("{"), text.rfind("}")
-        if a < 0 or b <= a:
-            raise ValueError("Die Antwort enthält kein JSON-Objekt")
-        text = text[a : b + 1]
-    daten = json.loads(text)
+class AntwortFehler(ValueError):
+    """Die Antwort der KI lässt sich nicht lesen. Der Text ist für den Bewohner gedacht."""
+
+
+def _rette(text: str) -> dict[str, Any] | None:
+    """Aus abgeschnittenem JSON den lesbaren Anfang holen: am letzten vollständigen Baustein schließen."""
+    stapel: list[str] = []
+    schnitte: list[tuple[int, str]] = []
+    im_text = maske = False
+    for i, c in enumerate(text):
+        if im_text:
+            if maske:
+                maske = False
+            elif c == "\\":
+                maske = True
+            elif c == '"':
+                im_text = False
+        elif c == '"':
+            im_text = True
+        elif c in "{[":
+            stapel.append("}" if c == "{" else "]")
+        elif c in "}]":
+            if not stapel:
+                break
+            stapel.pop()
+            schnitte.append((i + 1, "".join(reversed(stapel))))
+    for ende, schluss in reversed(schnitte[-300:]):
+        try:
+            daten = json.loads(text[:ende] + schluss)
+        except ValueError:
+            continue
+        if isinstance(daten, dict):
+            return daten
+    return None
+
+
+def lies_antwort_genau(text: str) -> tuple[dict[str, Any], bool]:
+    """Das JSON-Objekt aus der Antwort der KI holen (auch wenn Text oder ``` darum steht).
+
+    Gibt (Objekt, abgeschnitten) zurück. Bricht die Antwort mittendrin ab (zu lang für den Dienst),
+    wird der vollständige Anfang verwertet und „abgeschnitten“ gemeldet.
+    """
+    text = (text or "").strip()
+    if not text:
+        raise AntwortFehler("Die KI hat eine leere Antwort geschickt.")
+    a = text.find("{")
+    if a < 0:
+        raise AntwortFehler(
+            "Die KI hat mit Text statt mit einem Vorschlag geantwortet: „" + text[:200].strip() + "“"
+        )
+    try:
+        daten = json.JSONDecoder().raw_decode(text[a:])[0]
+    except ValueError:
+        daten = _rette(text[a:])
+        if daten is None:
+            raise AntwortFehler(
+                "Die Antwort der KI bricht mittendrin ab und ist nicht lesbar. Meist ist sie länger, "
+                "als der KI-Dienst erlaubt."
+            ) from None
+        return daten, True
     if not isinstance(daten, dict):
-        raise ValueError("Die Antwort ist kein JSON-Objekt")
-    return daten
+        raise AntwortFehler("Die Antwort der KI ist kein JSON-Objekt.")
+    return daten, False
+
+
+def lies_antwort(text: str) -> dict[str, Any]:
+    """Wie lies_antwort_genau, ohne die Auskunft, ob etwas abgeschnitten war."""
+    return lies_antwort_genau(text)[0]
+
+
+def _art(roh: Any) -> str:
+    """Art eines Eintrags, auch wenn die KI den Namen der Liste („hinweise“) oder Großbuchstaben schreibt."""
+    art = str(roh or "").strip().lower()
+    return _LISTEN.get(art, art)
 
 
 def baue_entwurf(
-    regelwerk: dict[str, Any], antwort: dict[str, Any], schluessel: Schluessel
+    regelwerk: dict[str, Any], antwort: dict[str, Any], schluessel: Schluessel, *, abgeschnitten: bool = False
 ) -> dict[str, Any]:
     """Antwort der KI entschlüsseln und auf eine Kopie des Regelwerks anwenden.
 
-    Gibt zurück: rueckfrage, erklaerung, entwurf (Regelwerk), aenderungen (Liste in Klartext),
-    fehler (was nicht ging), warnungen, messpunkte_fehlen. Gespeichert wird hier nichts.
+    Jeder Baustein wird einzeln versucht: Was geht, kommt in den Entwurf, was nicht geht, steht
+    unter „fehler“. So bleibt auch ein Vorschlag mit Fehlern eine Grundlage, die die KI in der
+    nächsten Runde ausbessern kann. Gibt zurück: rueckfrage, erklaerung, entwurf (Regelwerk),
+    aenderungen (Liste in Klartext), fehler, warnungen, messpunkte_fehlen, abgeschnitten.
+    Gespeichert wird hier nichts.
     """
     fehler: list[str] = [
         f"Die KI nennt eine Quelle, die es nicht gibt: {q}" for q in schluessel.unbekannte_quellen(antwort)
@@ -216,47 +297,101 @@ def baue_entwurf(
     entwurf = regelwerk
     aenderungen: list[dict[str, Any]] = []
 
-    def versuche(aktion: str, art: str, kennung: str, tun: Any, *args: Any) -> None:
+    def versuche(aktion: str, art: str, kennung: str, tun: Any, *args: Any) -> bool:
         nonlocal entwurf
         try:
-            entwurf = tun(entwurf, art, *args)[0]
-            aenderungen.append({"aktion": aktion, "art": art, "id": kennung})
+            neu = tun(entwurf, art, *args)[0]
+            Regelwerk.from_dict(neu)  # der Entwurf muss lesbar bleiben
         except (ae.AenderungFehler, KeyError, TypeError, ValueError) as err:
-            fehler.append(f"{aktion} {art} {kennung!r}: {err}")
+            was = f"Feld {err} fehlt" if isinstance(err, KeyError) else str(err)
+            fehler.append(f"{aktion} {art} {kennung!r}: {was}")
+            return False
+        eintrag = ae.finde(neu, art, kennung) or ae.finde(entwurf, art, kennung) or {}
+        entwurf = neu
+        aenderungen.append(
+            {"aktion": aktion, "art": art, "id": kennung, "name": str(eintrag.get("name") or "")}
+        )
+        return True
+
+    def gibt_es(art: str, kennung: str) -> dict[str, Any] | None:
+        try:
+            return ae.finde(entwurf, art, kennung)
+        except ae.AenderungFehler:
+            return None
+
+    def aendere(art: str, kennung: str, felder: dict[str, Any], alt: dict[str, Any]) -> None:
+        # Echte Namen kennt die KI nicht: Was der Bewohner benannt hat, benennt sie nicht um.
+        felder = {
+            k: v
+            for k, v in felder.items()
+            if k != "id" and not (k in ("name", "beschreibung") and alt.get(k))
+        }
+        versuche("aendern", art, kennung, ae.aendern, kennung, felder)
+
+    def fuege_hinzu(art: str, e: dict[str, Any]) -> None:
+        kennung = str(e["id"])
+        if (alt := gibt_es(art, kennung)) is not None:  # schon da: Dann ist es eine Änderung
+            aendere(art, kennung, e, alt)
+            return
+        if art in ("hinweis", "orthinweis", "merkmal", "gewohnheit"):
+            e = {**e, "herkunft": "KI"}
+        versuche("hinzufuegen", art, kennung, ae.hinzufuegen, e)
 
     neu = klar.get("hinzufuegen") or {}
+    if isinstance(neu, list):  # [{"art": "hinweis", …}] statt nach Listen geordnet
+        geordnet: dict[str, list[Any]] = {}
+        for e in neu:
+            art = _art(e.get("art")) if isinstance(e, dict) else ""
+            geordnet.setdefault(ae.ARTEN.get(art, "?"), []).append(
+                {k: v for k, v in e.items() if k != "art"} if art in ae.ARTEN else e
+            )
+        if geordnet.pop("?", None):
+            fehler.append("hinzufügen: Eintrag ohne gültige Art")
+        neu = geordnet
+    if not isinstance(neu, dict):
+        fehler.append("hinzufügen: muss ein Objekt mit Listen sein (fragen, hinweise …)")
+        neu = {}
     for liste in _REIHENFOLGE:
         for e in neu.get(liste) or []:
             if not isinstance(e, dict) or "id" not in e:
                 fehler.append(f"hinzufügen {liste}: Eintrag ohne Kennung")
                 continue
-            if liste in ("hinweise", "orthinweise", "merkmale", "gewohnheiten"):
-                e = {**e, "herkunft": "KI"}
-            versuche("hinzufuegen", _LISTEN[liste], str(e["id"]), ae.hinzufuegen, e)
+            fuege_hinzu(_LISTEN[liste], e)
+    for liste in neu:
+        if liste not in _REIHENFOLGE and neu[liste]:
+            fehler.append(f"hinzufügen: Liste {liste!r} gibt es nicht")
     for a in klar.get("aendern") or []:
-        kennung = str(a.get("id", ""))
-        versuche("aendern", str(a.get("art", "")), kennung, ae.aendern, kennung, a.get("felder") or {})
+        if not isinstance(a, dict):
+            fehler.append("ändern: Eintrag ist kein Objekt")
+            continue
+        art, kennung = _art(a.get("art")), str(a.get("id", ""))
+        felder = a.get("felder") if isinstance(a.get("felder"), dict) else {}
+        if not felder:  # Felder direkt neben art und id
+            felder = {k: v for k, v in a.items() if k not in ("art", "id", "felder")}
+        alt = gibt_es(art, kennung)
+        if alt is None and art in ae.ARTEN and kennung and felder:  # gibt es noch nicht: neu anlegen
+            fuege_hinzu(art, {**felder, "id": kennung})
+        else:
+            aendere(art, kennung, felder, alt or {})
     for a in klar.get("entfernen") or []:
+        if not isinstance(a, dict):
+            fehler.append("entfernen: Eintrag ist kein Objekt")
+            continue
         kennung = str(a.get("id", ""))
-        versuche("entfernen", str(a.get("art", "")), kennung, ae.entfernen, kennung)
+        versuche("entfernen", _art(a.get("art")), kennung, ae.entfernen, kennung)
     warnungen: list[str] = []
     if aenderungen:
-        try:
-            rw = Regelwerk.from_dict(entwurf)
-            pruefung = rw.validate()
-            fehler.extend(pruefung)
-            if not pruefung:
-                warnungen = rw.warnungen()
-                ohne_anker = [
-                    k
-                    for k in _neue_knoten(aenderungen)
-                    if not any(a.knoten == k and a.aktiv for a in rw.anker)
-                ]
-                warnungen.extend(
-                    f"Knoten {k!r} hat keinen sicheren Moment: Er lässt sich nicht messen" for k in ohne_anker
-                )
-        except (KeyError, TypeError, ValueError) as err:
-            fehler.append(f"Entwurf unlesbar: {err}")
+        rw = Regelwerk.from_dict(entwurf)
+        pruefung = rw.validate()
+        fehler.extend(pruefung)
+        if not pruefung:
+            warnungen = rw.warnungen()
+            ohne_anker = [
+                k for k in _neue_knoten(aenderungen) if not any(a.knoten == k and a.aktiv for a in rw.anker)
+            ]
+            warnungen.extend(
+                f"Knoten {k!r} hat keinen sicheren Moment: Er lässt sich nicht messen" for k in ohne_anker
+            )
     rueck = klar.get("rueckfrage")
     return {
         "rueckfrage": rueck if isinstance(rueck, str) and rueck.strip() else None,
@@ -265,7 +400,8 @@ def baue_entwurf(
         "aenderungen": aenderungen,
         "fehler": fehler,
         "warnungen": warnungen,
-        "messpunkte_fehlen": [str(x) for x in klar.get("messpunkte_fehlen") or []],
+        "messpunkte_fehlen": [str(x) for x in klar.get("messpunkte_fehlen") or [] if x],
+        "abgeschnitten": abgeschnitten,
     }
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 import json
+import logging
 from typing import Any
 
 from homeassistant.components import websocket_api
@@ -16,6 +17,7 @@ from .anonym import (
     _SCHLUESSEL,
     Schluessel,
     bereinige_text,
+    fehler_anonym,
     katalog_anonym,
     merke_regelwerk,
     pruefpunkte_anonym,
@@ -23,7 +25,7 @@ from .anonym import (
 )
 from .bewertung import ablation, bewerte_kanten, kandidaten, quellen_statistik
 from .const import DOMAIN
-from .ki import baue_anfrage, baue_entwurf, lies_antwort
+from .ki import AntwortFehler, baue_anfrage, baue_entwurf, lies_antwort_genau
 from .ki_dienst import DienstFehler, frage_dienst, oeffentlich, speichere_dienst
 from .nachrechner import kennzahlen, spiele
 from .regelwerk import Regelwerk
@@ -33,6 +35,17 @@ from .woerter import ist_harmlos, pruefe_woerter
 
 KI_STAND = f"{DOMAIN}_ki"  # letzter Schlüsselsatz und Grundlage des Entwurfs, nur im Speicher
 MAX_VORSCHLAEGE = 20
+_LOGGER = logging.getLogger(__name__)
+MAX_FEHLER_AN_KI = 12
+NACHFASSEN = (
+    "Antworte jetzt NUR mit dem JSON-Objekt, ohne Text davor oder danach, und viel kürzer: höchstens "
+    "fünf Bausteine, keine Felder mit Vorgabewert. Den Rest schlägst du in der nächsten Runde vor."
+)
+RAT_BEI_UNLESBAR = (
+    "Auch der zweite Versuch ging nicht. Das hilft: beim KI-Dienst eine längere Antwort erlauben "
+    "(in Home Assistant beim AI Task „Maximum tokens“ höher stellen), ein stärkeres Modell wählen "
+    "oder die Bitte in kleinere Schritte teilen."
+)
 KANDIDATEN_DOMAENEN = ("binary_sensor", "input_boolean", "device_tracker", "lock", "cover", "input_select")
 MAX_KANDIDATEN_QUELLEN = 300
 _TAGE = vol.All(vol.Coerce(float), vol.Range(min=0.01, max=30))
@@ -250,8 +263,6 @@ async def _anfrage(hass: HomeAssistant, e: Any, msg: dict) -> dict[str, Any]:
             rw = Regelwerk.from_dict(basis)
         except (KeyError, TypeError, ValueError) as err:
             raise ValueError(f"Der Entwurf aus der vorigen Runde ist nicht lesbar: {err}") from err
-        if fehler := rw.validate():
-            raise ValueError("Der Entwurf aus der vorigen Runde hat Fehler: " + "; ".join(fehler[:3]))
     daten = rw.to_dict()
     s = Schluessel()
     merke_regelwerk(s, daten)  # zuerst, damit Räume und Knoten ihre Schlüssel-Art bekommen
@@ -260,7 +271,12 @@ async def _anfrage(hass: HomeAssistant, e: Any, msg: dict) -> dict[str, Any]:
     weg: dict[str, list[str]] = {}
     kat = katalog_anonym(s, katalog, orte, rt.ki.get("woerter") or (), weg)
     je_quelle = {s.her[k["quelle"]]: k for k in kat}
-    netz = regelwerk_anonym(s, daten) if msg["mit_netz"] or basis is not None else None
+    woerter = rt.ki.get("woerter") or ()
+    netz = None
+    if msg["mit_netz"] or basis is not None:
+        netz = regelwerk_anonym(s, daten, orte, woerter, knapp=True)
+    # Fehler im Entwurf der vorigen Runde: Die KI bekommt sie genau, zusammen mit dem Entwurf.
+    entwurf_fehler = fehler_anonym(s, rw.validate()[:MAX_FEHLER_AN_KI]) if basis is not None else None
     auszug = None
     if msg["mit_daten"]:
         roh = await async_auswertung(hass, e, msg["tage"], False, True)
@@ -286,7 +302,15 @@ async def _anfrage(hass: HomeAssistant, e: Any, msg: dict) -> dict[str, Any]:
     ]
     vor = await _vorschlaege(hass, rt, s, alle[:MAX_VORSCHLAEGE], je_quelle, msg["tage"])
     text = baue_anfrage(
-        ziel, dialog, kat, regelwerk_schema(), netz, auszug, vorschlaege=vor, ist_entwurf=basis is not None
+        ziel,
+        dialog,
+        kat,
+        regelwerk_schema(),
+        netz,
+        auszug,
+        vorschlaege=vor,
+        ist_entwurf=basis is not None,
+        entwurf_fehler=entwurf_fehler,
     )
     hass.data[KI_STAND] = (s, daten if basis is not None else None)
     # Die Legende geht nur an die eigene Oberfläche, nie an die KI.
@@ -309,9 +333,23 @@ def _entwurf(hass: HomeAssistant, e: Any, text: str) -> dict[str, Any]:
     if stand is None:
         raise ValueError("Es gibt keine offene Anfrage. Bitte zuerst eine Anfrage erzeugen.")
     s, basis = stand
-    antwort = lies_antwort(text)
+    try:
+        antwort, abgeschnitten = lies_antwort_genau(text)
+    except AntwortFehler:
+        # Die Antwort enthält nur Schlüssel, keine Namen: Sie darf ins Protokoll.
+        _LOGGER.warning("Antwort der KI nicht lesbar (%d Zeichen): %.300s … %s", len(text), text, text[-200:])
+        raise
     grundlage = basis or e.runtime_data.kern.regelwerk.to_dict()
-    ergebnis = baue_entwurf(grundlage, antwort, s)
+    ergebnis = baue_entwurf(grundlage, antwort, s, abgeschnitten=abgeschnitten)
+    if abgeschnitten or ergebnis["fehler"]:
+        _LOGGER.warning(
+            "Vorschlag der KI: %d Zeichen, abgeschnitten=%s, %d angenommen, %d Fehler: %s",
+            len(text),
+            abgeschnitten,
+            len(ergebnis["aenderungen"]),
+            len(ergebnis["fehler"]),
+            "; ".join(ergebnis["fehler"][:5]),
+        )
     lesbar = _lesbar(hass, s, ergebnis["entwurf"] or grundlage)
     for feld in ("rueckfrage", "erklaerung"):
         if ergebnis[feld]:
@@ -438,7 +476,15 @@ async def ws_ki_senden(hass: HomeAssistant, connection: websocket_api.ActiveConn
     wahl = msg.get("dienst") or (f"ha:{msg['ki_entitaet']}" if msg.get("ki_entitaet") else rt.ki["standard"])
     try:
         text = (await _anfrage(hass, e, msg))["text"]
-        ergebnis = _entwurf(hass, e, await _frage_ki(hass, rt, wahl, text))
+        try:
+            ergebnis = _entwurf(hass, e, await _frage_ki(hass, rt, wahl, text))
+        except AntwortFehler as err:
+            # Einmal von selbst nachfassen: Oft klappt es, wenn die KI weiß, was schiefging.
+            nach = f"{text}\n\n## Deine letzte Antwort war nicht lesbar\n{err} {NACHFASSEN}"
+            try:
+                ergebnis = _entwurf(hass, e, await _frage_ki(hass, rt, wahl, nach))
+            except AntwortFehler as err2:
+                raise AntwortFehler(f"{err2} {RAT_BEI_UNLESBAR}") from err2
     except DienstFehler as err:
         connection.send_error(msg["id"], "ki_fehler", str(err))
         return

@@ -9,7 +9,7 @@ Zuordnung bleibt im Speicher von Home Assistant und wird dort wieder eingesetzt.
 
 from __future__ import annotations
 
-from dataclasses import fields
+from dataclasses import MISSING, asdict, fields, is_dataclass
 import re
 from typing import Any
 
@@ -188,9 +188,106 @@ def merke_regelwerk(s: Schluessel, daten: dict[str, Any]) -> None:
             s.gib(str(b["id"]), "b")
 
 
-def regelwerk_anonym(s: Schluessel, daten: dict[str, Any]) -> dict[str, Any]:
+_LISTEN_KLASSEN: dict[str, Any] = {
+    "fragen": rw.Frage, "hinweise": rw.Hinweis, "raeume": rw.Raum, "ortsfragen": rw.Ortsfrage,
+    "orthinweise": rw.OrtHinweis, "merkmale": rw.Merkmal, "anker": rw.Anker, "gewohnheiten": rw.Gewohnheit,
+    "zustaende": rw.Zustand,
+}  # fmt: skip
+
+
+def _vorgaben(klasse: Any) -> dict[str, Any]:
+    """Feld → Vorgabewert einer Klasse des Regelwerks (so, wie er im Wörterbuch steht)."""
+    aus: dict[str, Any] = {}
+    for f in fields(klasse):
+        if f.default is not MISSING:
+            aus[f.name] = f.default
+        elif f.default_factory is not MISSING:
+            wert = f.default_factory()
+            aus[f.name] = asdict(wert) if is_dataclass(wert) else wert
+    return aus
+
+
+_VORGABEN = {liste: _vorgaben(k) for liste, k in _LISTEN_KLASSEN.items()}
+_VORGABEN_BEDINGUNG = _vorgaben(rw.Bedingung)
+
+
+def ohne_vorgaben(daten: dict[str, Any]) -> dict[str, Any]:
+    """Regelwerk knapper: Felder weglassen, die auf ihrem Vorgabewert stehen (spart der KI viel Text)."""
+
+    def knapp(e: Any, vorgaben: dict[str, Any]) -> Any:
+        if not isinstance(e, dict):
+            return e
+        aus = {}
+        for k, v in e.items():
+            if k != "id" and k in vorgaben and v == vorgaben[k]:
+                continue
+            if k == "bedingung":
+                v = knapp(v, _VORGABEN_BEDINGUNG)
+            elif k == "nur_wenn" and isinstance(v, list):
+                v = [knapp(b, {}) for b in v]
+            aus[k] = v
+        return aus
+
+    return {
+        liste: [knapp(e, _VORGABEN[liste]) for e in wert]
+        if liste in _VORGABEN and isinstance(wert, list)
+        else wert
+        for liste, wert in daten.items()
+    }
+
+
+def _benenne(s: Schluessel, klar: Any, anonym: Any, orte: dict[str, str], erlaubt: Any) -> None:
+    """Statt der Namen harmlose Wörter eintragen; leeren Freitext ganz weglassen.
+
+    Läuft durch Klartext und umgeschlüsselte Fassung zugleich. Aus Name und Kennung bleiben nur
+    Wörter der Liste (siehe woerter.py), Räume und Personen werden zu Schlüsseln.
+    """
+    if isinstance(klar, list) and isinstance(anonym, list):
+        for k, a in zip(klar, anonym, strict=False):
+            _benenne(s, k, a, orte, erlaubt)
+        return
+    if not isinstance(klar, dict) or not isinstance(anonym, dict):
+        return
+    for feld in FREITEXT:
+        if feld not in klar:
+            continue
+        worte = ""
+        if feld == "name":
+            worte = bezeichnung([str(klar.get("name") or ""), str(klar.get("id") or "")], orte, erlaubt)[0]
+        if worte:
+            anonym[feld] = worte
+        else:
+            anonym.pop(feld, None)
+    for k, v in klar.items():
+        if isinstance(v, (dict, list)):
+            k2 = s.hin.get(k) or (k if k in FELDNAMEN else s.text(str(k)))
+            _benenne(s, v, anonym.get(k2), orte, erlaubt)
+
+
+def regelwerk_anonym(
+    s: Schluessel,
+    daten: dict[str, Any],
+    orte: dict[str, str] | None = None,
+    erlaubt: Any = (),
+    *,
+    knapp: bool = False,
+) -> dict[str, Any]:
+    """Das Regelwerk für die KI: Kennungen als Schlüssel, Namen nur als harmlose Wörter.
+
+    Ohne die Wörter weiß die KI nicht, was ein Knoten bedeutet, und rät. `orte`: bekannte Räume
+    und Personen → Schlüssel. `knapp`: Felder auf Vorgabewert weglassen.
+    """
     merke_regelwerk(s, daten)
-    return s.wandle(daten)
+    if knapp:
+        daten = ohne_vorgaben(daten)
+    aus = s.wandle(daten)
+    _benenne(s, daten, aus, orte or {}, erlaubt)
+    return aus
+
+
+def fehler_anonym(s: Schluessel, fehler: list[str]) -> list[str]:
+    """Meldungen der Prüfung für die KI: Kennungen und Entitäten in Anführungszeichen umschlüsseln."""
+    return [re.sub(r"'([^']*)'", lambda m: "'" + s.text(m.group(1)) + "'", f) for f in fehler]
 
 
 def katalog_anonym(

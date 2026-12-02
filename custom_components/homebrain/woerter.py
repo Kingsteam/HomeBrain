@@ -63,6 +63,9 @@ summe mittel durchschnitt letzte letzter wechsel raumwechsel übergang richtung 
 schlaf schlafen wach aufstehen aufgestanden sitzen sitzt liegen liegt stehen steht kochen essen
 arbeiten arbeit duschen baden fernsehen spielen lesen besuch gast gäste urlaub abwesend anwesend
 zuhause daheim unterwegs weg heimweg ankunft
+schläft isst kocht arbeitet duscht badet spielt liest schaut fern geht kommt bleibt jemand niemand
+keiner wer wo welchem welcher ist sind war da hier dort haus wohnung bewohner ruhig ruhe still stille
+dunkel hell leise laut müde einbruch gefahr sicher unsicher lange kurz gerade eben oft selten
 room area zone left right top bottom front back inside outside main side upper lower
 couch chair armchair desk table bed bedside wardrobe shelf door gate window stairs staircase hallway
 corridor entrance entry exit shower tub

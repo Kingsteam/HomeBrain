@@ -472,13 +472,15 @@ function kiText(d) {
   if (E.rueckfrage) t.push(E.rueckfrage);
   if (E.erklaerung) t.push(E.erklaerung);
   if ((E.aenderungen || []).length) t.push('Vorgeschlagen: ' + E.aenderungen.map((a) => `${KI_AKT[a.aktion] || a.aktion} ${a.art} ${a.id}`).join(', ') + '.');
-  if ((E.fehler || []).length) t.push('Fehler in diesem Vorschlag (er gilt nicht): ' + E.fehler.join('; '));
+  if ((E.fehler || []).length) t.push('Das ging in diesem Vorschlag nicht: ' + E.fehler.join('; '));
+  if (E.abgeschnitten) t.push('Deine Antwort war zu lang und wurde abgeschnitten: Nur der Anfang ist angekommen.');
   if (d.uebernommen) t.push('Der Bewohner hat diesen Vorschlag übernommen.');
   return t.join(' ') || 'Kein Vorschlag.';
 }
-/* Der letzte fehlerfreie Entwurf, der noch nicht übernommen ist: Darauf baut die nächste Runde auf. */
+/* Der letzte Entwurf, der noch nicht übernommen ist: Darauf baut die nächste Runde auf. Auch mit Fehlern:
+   Die KI bekommt ihn samt Fehlerliste und bessert aus, statt alles neu (und wieder falsch) zu bauen. */
 function kiBasis(K) {
-  for (let i = K.dialog.length - 1; i >= 0; i--) { const d = K.dialog[i]; if (d.rolle !== 'ki') continue; if (d.uebernommen) return null; if (d.E.entwurf && !(d.E.fehler || []).length) return d.E.entwurf; }
+  for (let i = K.dialog.length - 1; i >= 0; i--) { const d = K.dialog[i]; if (d.rolle !== 'ki') continue; if (d.uebernommen) return null; if (d.E.entwurf) return d.E.entwurf; }
   return null;
 }
 function kiNachricht(K, type, mitNeu) {
@@ -507,11 +509,12 @@ function kiRunde(D, U, M, d, i, letzte) {
   if (d.uebernommen) fuss = `<p>${marke('gut', 'Übernommen')} Dieser Vorschlag gilt jetzt. Rücknahme unter „Verlauf“.</p>`;
   else if (!letzte) fuss = gut ? '<p class="klein">Älterer Vorschlag. Der neueste steht weiter unten.</p>' : '';
   else if (gut) fuss = `${d.vergleich ? `<h4>Nachrechner: jetzt gegen Vorschlag</h4>${vergleichTabelle(M, d.vergleich)}` : ''}<div class="knoepfe"><button class="k" data-a="ki-nachrechnen" data-i="${i}"${aus}>${U.laeuft === 'ki-nach' ? 'Rechnet …' : 'Nachrechnen'}</button><button class="k haupt" data-a="ki-uebernehmen" data-i="${i}"${aus}>Übernehmen</button></div><p class="klein">Passt etwas noch nicht? Schreib es unten, die KI ändert den Vorschlag.</p><details class="json" id="ki-json-${i}"><summary>Vorschlag als JSON ansehen</summary><pre>${esc(JSON.stringify(E.entwurf, null, 1))}</pre></details>`;
-  else if ((E.fehler || []).length) fuss = `<p class="hinweis schlecht">Der Vorschlag hat Fehler und lässt sich so nicht übernehmen.</p><div class="knoepfe"><button class="k haupt" data-a="ki-korrektur"${aus}>KI um Korrektur bitten</button></div>`;
+  else if ((E.fehler || []).length) fuss = `<p class="hinweis schlecht">Der Vorschlag hat noch Fehler und lässt sich so nicht übernehmen. ${E.entwurf ? 'Was ging, ist gemerkt: Die KI bekommt ihren Entwurf und genau diese Fehler und bessert nur aus.' : 'Die KI bekommt die Fehler und versucht es anders.'}</p><div class="knoepfe"><button class="k haupt" data-a="ki-korrektur"${aus}>KI um Korrektur bitten</button></div>`;
+  const kurz = E.abgeschnitten ? `<p class="hinweis">Die Antwort der KI war zu lang und wurde abgeschnitten. Angekommen ist nur der Anfang. ${letzte && !d.uebernommen ? `Die KI kann dort weitermachen.</p><div class="knoepfe"><button class="k" data-a="ki-weiter"${aus}>KI weitermachen lassen</button></div><p class="klein">Auf Dauer hilft: beim KI-Dienst eine längere Antwort erlauben (in Home Assistant beim AI Task „Maximum tokens“ höher stellen) oder ein stärkeres Modell wählen.` : ''}</p>` : '';
   return `<div class="rede ki"><small>KI</small>
     ${E.rueckfrage ? `<p><b>${esc(E.rueckfrage)}</b></p>` : ''}${E.erklaerung ? `<p>${esc(E.erklaerung)}</p>` : ''}
-    ${(E.aenderungen || []).length ? `<h4>Änderungen am Netz</h4><ul class="punkte">${E.aenderungen.map((a) => `<li>${marke('blau', KI_AKT[a.aktion] || a.aktion)} ${esc(a.art)} <code>${esc(a.id)}</code></li>`).join('')}</ul>` : E.rueckfrage || E.erklaerung ? '' : '<p>Die KI schlägt keine Änderung vor.</p>'}
-    ${liste('Das ging nicht', 'schlecht', E.fehler)}${liste('Warnungen', 'warn', E.warnungen)}${liste('Diese Messpunkte fehlen laut KI', '', E.messpunkte_fehlen)}${fuss}</div>`;
+    ${(E.aenderungen || []).length ? `<h4>Änderungen am Netz</h4><ul class="punkte">${E.aenderungen.map((a) => `<li>${marke('blau', KI_AKT[a.aktion] || a.aktion)} ${esc(a.art)}${a.name && a.name !== a.id ? ` „${esc(a.name)}“` : ''} <code>${esc(a.id)}</code></li>`).join('')}</ul>` : E.rueckfrage || E.erklaerung ? '' : '<p>Die KI schlägt keine Änderung vor.</p>'}
+    ${liste('Das ging nicht', 'schlecht', E.fehler)}${liste('Warnungen', 'warn', E.warnungen)}${liste('Diese Messpunkte fehlen laut KI', '', E.messpunkte_fehlen)}${kurz}${fuss}</div>`;
 }
 function vKi(D, U) {
   const K = U.ki, M = modell(D.netz), n = K.dialog.length, wartet = n && K.dialog[n - 1].rolle === 'nutzer';
@@ -821,7 +824,7 @@ class HomeBrainPanel extends Basis {
     const U = this.U;
     if (U.laeuft) return;
     U.laeuft = marke; this.zeichne();
-    try { await tun(); } catch (err) { if (err && err.code === 'ki_fehler') U.ki.keinDienst = err.message || 'Der KI-Dienst hat nicht geantwortet.'; else this.fehler(err); }
+    try { await tun(); } catch (err) { if (err && (err.code === 'ki_fehler' || (err.code === 'ungueltig' && marke === 'ki-senden'))) U.ki.keinDienst = err.message || 'Der KI-Dienst hat nicht geantwortet.'; else this.fehler(err); }
     U.laeuft = null; this.zeichne();
   }
   async _aktion(d) {
@@ -852,7 +855,8 @@ class HomeBrainPanel extends Basis {
       case 'ki-kopieren': try { await navigator.clipboard.writeText(K.anfrage.anfrage); this.melde('Anfrage kopiert.'); } catch (err) { this.melde('Kopieren ging nicht. Bitte den Text von Hand markieren.'); } return;
       case 'ki-senden': { if (U.laeuft) return; if (!K.text.trim() && !K.vorschlaege.length) { this.melde('Bitte zuerst schreiben, was HomeBrain wissen oder besser können soll.'); return; } if (!kiAblegen()) return; K.keinDienst = false; const msg = kiNachricht(K, 'homebrain/ki/senden', false); return kiRunde('ki-senden', () => kiDienst(msg)); }
       case 'ki-nochmal': { const msg = kiNachricht(K, 'homebrain/ki/senden', false); if (!msg) return; K.keinDienst = false; return kiRunde('ki-senden', () => kiDienst(msg)); }
-      case 'ki-korrektur': K.text = 'Bitte behebe die Fehler in deinem Vorschlag.'; return this._aktion({ a: 'ki-senden' });
+      case 'ki-korrektur': K.text = 'Bitte behebe genau die Fehler im Entwurf. Lass alles andere, wie es ist.'; return this._aktion({ a: 'ki-senden' });
+      case 'ki-weiter': K.text = 'Deine Antwort wurde abgeschnitten. Mach bitte dort weiter, wo der Entwurf aufhört, in kleinen Schritten.'; return this._aktion({ a: 'ki-senden' });
       case 'ki-start': { const k = modell(D.netz).namen[d.id] || d.id; K.text = `Ich möchte die Antwort „${k}“ verbessern. `; this.zeichne(); this._kiUnten(); return; }
       case 'ki-suche-auf': K.sucheOffen = !K.sucheOffen; this.zeichne(); if (K.sucheOffen) { this._kiUnten('#ki-suche'); if (!D.katalog) { try { D.katalog = (await this.ws({ type: 'homebrain/katalog' })).quellen; } catch (err) { this.fehler(err); D.katalog = []; } const x = this.$('#ki-treffer'); if (x) x.innerHTML = kiTreffer(D, K); } } return;
       case 'ki-vor': if (!K.vorschlaege.includes(d.id)) K.vorschlaege.push(d.id); K.suche = ''; K.anfrage = null; this.zeichne(); this._kiUnten('#ki-suche'); return;
