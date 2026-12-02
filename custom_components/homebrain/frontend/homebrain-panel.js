@@ -1,0 +1,604 @@
+/* HomeBrain-Panel. Eine Datei, kein Build, keine Abhängigkeiten.
+   Die Ansichten sind reine Funktionen (Daten D, Bedienzustand U) → HTML; das Element verdrahtet sie
+   mit den WebSocket-Befehlen von Home Assistant. */
+'use strict';
+
+/* ---------- Hilfen ---------- */
+const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const r1 = (n) => Math.round(n * 10) / 10;
+const zz = (n) => (typeof n === 'number' && isFinite(n) ? r1(n).toLocaleString('de-AT', { maximumFractionDigits: 1 }) : '–');
+const pkt = (n) => { n = r1(Number(n) || 0); return (n > 0 ? '+' : n < 0 ? '−' : '') + zz(Math.abs(n)); };
+const proz = (anteil) => (typeof anteil === 'number' ? Math.round(anteil * 100) + ' %' : '–');
+const klon = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+const zeit = (iso) => { const d = new Date(iso); return isNaN(d) ? esc(iso || '') : d.toLocaleString('de-AT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); };
+const dauer = (s) => { if (typeof s !== 'number') return '–'; if (s < 90) return Math.round(s) + ' s'; if (s < 5400) return Math.round(s / 60) + ' min'; if (s < 172800) return zz(s / 3600) + ' h'; return zz(s / 86400) + ' Tage'; };
+const EIGEN = ['binary_sensor.homebrain_', 'sensor.homebrain_'];
+const ANTW = { on: 'Ja', off: 'Nein', true: 'Ja', false: 'Nein', weg: 'weg', unbekannt: 'unbekannt', unknown: 'weiß nicht' };
+
+/* ---------- Modell aus dem Regelwerk ---------- */
+function modell(netz) {
+  const rw = (netz && netz.regelwerk) || {};
+  const L = (k) => rw[k] || [];
+  const art = {};
+  L('fragen').forEach((f) => (art[f.id] = 'frage'));
+  L('ortsfragen').forEach((o) => (art[o.id] = 'ortsfrage'));
+  L('zustaende').forEach((z) => (art[z.id] = 'zustand'));
+  const namen = {};
+  [...L('fragen'), ...L('ortsfragen'), ...L('zustaende'), ...L('merkmale'), ...L('raeume')].forEach((e) => (namen[e.id] = e.name || e.id));
+  return { rw, L, art, namen, knoten: (id) => [...L('fragen'), ...L('ortsfragen'), ...L('zustaende')].find((e) => e.id === id) };
+}
+function wertText(M, w) { const t = String(w); return ANTW[t] || M.namen[t] || t; }
+function werteVon(M, id) {
+  const a = M.art[id];
+  if (a === 'frage') return ['on', 'off'];
+  if (a === 'ortsfrage') return [...M.L('raeume').map((r) => r.id), 'weg'];
+  if (a === 'zustand') return (M.knoten(id).werte || []).slice();
+  return [];
+}
+function antwortText(M, id, a) {
+  if (!a) return { text: '–', sicher: null };
+  if (M.art[id] === 'ortsfrage') return { text: a.raum_name || wertText(M, a.antwort), sicher: a.sicherheit };
+  return { text: wertText(M, a.antwort), sicher: a.sicherheit };
+}
+/* Wohin zeigt eine Quelle? Entität, Merkmal oder anderer Knoten. */
+function ziel(q) {
+  q = String(q || '');
+  if (q.startsWith('merkmal.')) return 'm:' + q.slice(8);
+  if (q.startsWith('schluss.')) return 'k:' + q.slice(8);
+  for (const e of EIGEN) if (q.startsWith(e)) return 'k:' + q.slice(e.length);
+  return q ? 'q:' + q : null;
+}
+function kanten(M) {
+  const k = [];
+  const neu = (von, nach, typ, label, extra) => { const v = ziel(von); if (v) k.push(Object.assign({ id: typ + ':' + k.length, von: v, nach, typ, label: label || '' }, extra || {})); };
+  M.L('hinweise').forEach((h) => neu(h.quelle, 'k:' + h.frage, 'hinweis', `${pkt(h.punkte)} / ${pkt(h.punkte_nein)}`, { hid: h.id, gruppe: h.gruppe, aus: h.aktiv === false }));
+  M.L('orthinweise').forEach((h) => neu(h.quelle, 'k:' + h.ortsfrage, 'orthinweis', `${pkt(h.punkte)} ${wertText(M, h.raum)}`, { hid: h.id, gruppe: h.gruppe, aus: h.aktiv === false }));
+  M.L('ortsfragen').forEach((o) => (o.weg || []).forEach((b) => neu(b.quelle, 'k:' + o.id, 'weg', b.punkte === null || b.punkte === undefined ? 'weg' : pkt(b.punkte) + ' weg')));
+  M.L('merkmale').forEach((m) => {
+    if (m.art === 'uhrzeit') return;
+    const teile = m.art === 'mindestens' || m.art === 'folge' ? m.teile || [] : [{ quelle: m.quelle }];
+    [...teile, ...(m.ohne || [])].forEach((t) => neu(t.quelle, 'm:' + m.id, 'eingang'));
+  });
+  M.L('zustaende').forEach((z) => {
+    (z.tore || []).forEach((t) => neu(t.quelle, 'k:' + z.id, 'tor', 'Tor'));
+    (z.beobachtungen || []).forEach((b) => neu(b.quelle, 'k:' + z.id, 'beobachtung', `${Math.round(b.trifft * 100)} / ${Math.round(b.sonst * 100)} %`, { bid: b.id, aus: b.aktiv === false }));
+  });
+  M.L('anker').forEach((a) => neu(a.quelle, 'k:' + a.knoten, 'anker', 'sicher'));
+  return k;
+}
+
+/* ---------- Bausteine ---------- */
+const leer = (t) => `<p class="leer">${esc(t)}</p>`;
+const marke = (kl, t) => `<span class="marke ${kl}">${esc(t)}</span>`;
+function balken(b, max) { const w = Math.min(50, (Math.abs(b) / (max || 10)) * 50); return `<span class="balken"><i class="${b < 0 ? 'neg' : 'pos'}" style="width:${w}%"></i></span>`; }
+function zeile(titel, sub, b, aus) { return `<div class="bz${aus ? ' aus' : ''}"><div class="bz-t"><span>${esc(titel)}</span>${sub ? `<small>${esc(sub)}</small>` : ''}</div>${balken(b)}<span class="bz-p">${pkt(b)}</span></div>`; }
+function anteilZeile(titel, p) { return `<div class="bz"><div class="bz-t"><span>${esc(titel)}</span></div><span class="balken ganz"><i class="pos" style="width:${Math.max(0, Math.min(100, p))}%"></i></span><span class="bz-p">${Math.round(p)} %</span></div>`; }
+function urteilMarke(u) {
+  const gut = ['trägt', 'nötig', 'besser', 'ruhiger', 'beruhigt'], schlecht = ['schadet', 'schlechter', 'unruhiger', 'macht unruhig'], warn = ['stumm', 'unsicher', 'selten', 'entbehrlich'];
+  return marke(gut.includes(u) ? 'gut' : schlecht.includes(u) ? 'schlecht' : warn.includes(u) ? 'warn' : 'neutral', u || '–');
+}
+function vergleichTabelle(M, vgl, nur) {
+  const ids = Object.keys(vgl || {}).filter((k) => !nur || k === nur);
+  if (!ids.length) return leer('Der Nachrechner hat für diesen Knoten nichts geliefert.');
+  const z = (v, f, e) => (v ? `${f(v)}${e || ''}` : '–');
+  return `<div class="rollen"><table><thead><tr><th>Knoten</th><th class="r">Treffer jetzt</th><th class="r">Entwurf</th><th class="r">Wechsel/Tag jetzt</th><th class="r">Entwurf</th><th class="r">Anders</th><th>Urteil</th></tr></thead><tbody>${ids.map((k) => {
+    const v = vgl[k], a = v.alt, n = v.neu;
+    return `<tr><td>${esc(M.namen[k] || k)}</td><td class="r">${z(a, (x) => `${x.treffer} von ${x.pruefpunkte}`)}</td><td class="r">${z(n, (x) => `${x.treffer} von ${x.pruefpunkte}`)}</td><td class="r">${z(a, (x) => zz(x.wechsel_pro_tag))}</td><td class="r">${z(n, (x) => zz(x.wechsel_pro_tag))}</td><td class="r">${proz(v.anders_anteil)}</td><td>${v.urteil ? urteilMarke(v.urteil) : marke('neutral', a ? 'entfällt' : 'neu')}</td></tr>`;
+  }).join('')}</tbody></table></div>`;
+}
+
+/* ---------- Ansicht: Antworten ---------- */
+function warum(M, id, a) {
+  const art = M.art[id];
+  let h = '';
+  if (art === 'frage') {
+    const f = M.knoten(id);
+    h += zeile('Grundannahme', 'ohne jeden Hinweis', f.startwert || 0);
+    (a.hinweise || []).forEach((b) => { h += zeile(b.name, b.trifft_zu === null || b.trifft_zu === undefined ? 'weiß nicht, zählt nicht' : b.trifft_zu ? 'trifft zu' : 'trifft nicht zu', b.punkte || 0, b.trifft_zu === null || b.trifft_zu === undefined); });
+    h += `<div class="summe">Ergibt <b>${esc(a.wahrscheinlichkeit)} %</b> für Ja.${a.daten_ok === false ? ' Zu wenige Quellen sind verfügbar.' : ''}</div>`;
+  } else {
+    (a.kandidaten || []).forEach((k) => { h += anteilZeile(k.name || wertText(M, k.raum), k.prozent || 0); });
+    if (a.grund) h += `<div class="summe">Grund: ${esc(a.grund)}</div>`;
+    const u = a.ursachen || {};
+    const z = art === 'zustand' ? M.knoten(id) : null;
+    Object.keys(u).forEach((uid) => { const n = z && (z.ursachen || []).find((x) => x.id === uid); h += anteilZeile('Verborgene Ursache: ' + ((n && n.name) || uid), u[uid]); });
+    if (a.rueckmeldungen) h += `<div class="klein">${esc(a.treffer)} von ${esc(a.rueckmeldungen)} Prüfpunkten richtig.</div>`;
+  }
+  return h;
+}
+function vAntworten(D, U) {
+  const M = modell(D.netz), A = (D.netz && D.netz.antworten) || {}, ids = Object.keys(A);
+  if (!ids.length) return `<section class="karte">${leer('Noch keine Antworten. Unter „Neues Netz (KI)“ lässt sich ein Anfang finden.')}</section>`;
+  const zeilen = ids.map((id) => {
+    const a = A[id] || {}, t = antwortText(M, id, a), auf = U.offen.has(id);
+    let rueck = '';
+    if (U.rueck === id) {
+      const akt = String(a.antwort === true ? 'on' : a.antwort === false ? 'off' : a.antwort);
+      const wahl = werteVon(M, id).filter((w) => w !== akt);
+      rueck = `<div class="rueck"><span>Richtig wäre:</span>${wahl.map((w) => `<button class="k" data-a="melden" data-id="${esc(id)}" data-wert="${esc(w)}">${esc(wertText(M, w))}</button>`).join('')}<button class="k leise" data-a="rueck" data-id="${esc(id)}">Abbrechen</button></div>`;
+    }
+    return `<li class="antw"><div class="antw-kopf">
+      <div class="antw-frage"><b>${esc(a.name || id)}</b><code>${esc(id)}</code></div>
+      <div class="antw-wert"><span class="wert">${esc(t.text)}</span><span class="sicher"><span class="mess"><i style="width:${Number(t.sicher) || 0}%"></i></span>${t.sicher === null || t.sicher === undefined ? '' : esc(t.sicher) + ' % sicher'}</span></div>
+      <div class="antw-seit">${a.seit ? 'seit ' + zeit(a.seit) : ''}</div>
+      <div class="knoepfe"><button class="k" data-a="warum" data-id="${esc(id)}" aria-expanded="${auf}">Warum?</button><button class="k leise" data-a="rueck" data-id="${esc(id)}">Stimmt nicht</button></div>
+    </div>${rueck}${auf ? `<div class="warum">${warum(M, id, a)}<div class="knoepfe"><button class="k leise" data-a="wahl" data-typ="knoten" data-id="${esc(id)}">Im Netz zeigen</button></div></div>` : ''}</li>`;
+  }).join('');
+  return `<div class="stapel"><section class="karte"><header><h2>Antworten</h2><small>${ids.length} Antworten</small></header><ul class="antw-liste">${zeilen}</ul></section>
+    <div class="legende"><span><i style="background:var(--hb-akzent)"></i>Punkte dafür</span><span><i style="background:var(--hb-gegen)"></i>Punkte dagegen</span><span>0 Punkte sind 50 %, +3 sind 95 %, −3 sind 5 %.</span></div></div>`;
+}
+
+/* ---------- Ansicht: Netz ---------- */
+function netzKnoten(D, M, K) {
+  const A = (D.netz && D.netz.antworten) || {}, MZ = (D.netz && D.netz.merkmale) || {}, Q = (D.netz && D.netz.quellen) || {};
+  const sp = [[], [], [], [], []], kn = {};
+  const neu = (i, o) => { if (kn[o.id]) return; sp[i].push(o); kn[o.id] = o; };
+  [...new Set(K.map((k) => k.von).filter((v) => v.startsWith('q:')))].sort().forEach((id) => { const e = id.slice(2), q = Q[e]; neu(0, { id, typ: 'quelle', wid: e, name: (q && q.name) || e, st: q ? q.zustand : 'nicht vorhanden', z: q ? '' : 'unb' }); });
+  M.L('merkmale').forEach((m) => { const s = MZ[m.id] || {}; neu(m.art === 'folge' ? 2 : 1, { id: 'm:' + m.id, typ: 'merkmal', wid: m.id, name: m.name || m.id, st: s.antwort === 'on' ? 'trifft zu' : s.antwort === 'off' ? 'trifft nicht zu' : m.aktiv === false ? 'abgeschaltet' : 'weiß nicht', z: s.antwort === 'on' ? 'ja' : '' }); });
+  [...M.L('fragen'), ...M.L('ortsfragen'), ...M.L('zustaende')].forEach((e) => {
+    const a = A[e.id], t = antwortText(M, e.id, a);
+    neu(3, { id: 'k:' + e.id, typ: 'knoten', kl: M.art[e.id], wid: e.id, name: e.name || e.id, st: a ? (M.art[e.id] === 'frage' ? `${a.wahrscheinlichkeit} % für Ja` : `${t.text} ${t.sicher} %`) : 'abgeschaltet', z: a ? 'ja' : '' });
+    if (a) neu(4, { id: 'a:' + e.id, typ: 'knoten', kl: 'antwort', wid: e.id, name: a.name || e.id, st: `${t.text}, ${t.sicher} % sicher`, z: 'ja' });
+  });
+  return { sp, kn };
+}
+function vNetz(D, U) {
+  const M = modell(D.netz), K = kanten(M), { sp, kn } = netzKnoten(D, M, K);
+  if (!Object.keys(kn).length) return `<section class="karte">${leer('Das Regelwerk ist leer. Unter „Neues Netz (KI)“ lässt sich ein Anfang finden.')}</section>`;
+  const B = 160, L = 92, X = (i) => 4 + i * (B + L), OBEN = 26;
+  const ka = K.filter((k) => kn[k.von] && kn[k.nach]);
+  Object.values(kn).filter((o) => o.id.startsWith('a:')).forEach((o) => ka.push({ id: 'aw:' + o.wid, von: 'k:' + o.wid, nach: o.id, typ: 'antwort', label: '' }));
+  Object.values(kn).forEach((o) => { o.ein = ka.filter((k) => k.nach === o.id); o.h = Math.max(48, o.ein.filter((k) => k.label).length * 20 + 14); });
+  const hoehen = sp.map((c) => c.reduce((s, o) => s + o.h, 0) + Math.max(0, c.length - 1) * 10), H = Math.max(...hoehen);
+  sp.forEach((c, i) => { let y = OBEN + (H - hoehen[i]) / 2; c.forEach((o) => { o.x = X(i); o.y = y; o.cy = y + o.h / 2; y += o.h + 10; }); });
+  const w = U.wahl, an = new Set(), anK = new Set();
+  if (w) {
+    if (w.typ === 'kante') { const k = ka.find((x) => x.hid === w.id || x.bid === w.id); if (k) { anK.add(k.id); an.add(k.von); an.add(k.nach); } }
+    else { const id = (w.typ === 'quelle' ? 'q:' : w.typ === 'merkmal' ? 'm:' : 'k:') + w.id; an.add(id); ka.forEach((k) => { if (k.von === id || k.nach === id) { anK.add(k.id); an.add(k.von); an.add(k.nach); } }); }
+  }
+  let pfade = '', pillen = '';
+  Object.values(kn).forEach((o) => {
+    const nachY = (a, b) => kn[a.von].cy - kn[b.von].cy;
+    const mitP = o.ein.filter((k) => k.label).sort(nachY), ohne = o.ein.filter((k) => !k.label).sort(nachY);
+    const zieh = (k, y2, x2) => { const q = kn[k.von], x1 = q.x + B, c = Math.max(30, Math.abs(x2 - x1) * 0.45); pfade += `<path class="ka ka-${k.typ}${anK.has(k.id) ? ' an' : ''}${k.aus ? ' aus' : ''}" d="M${x1},${q.cy} C${x1 + c},${q.cy} ${x2 - c},${y2} ${x2},${y2}"/>`; };
+    ohne.forEach((k, i) => zieh(k, o.cy + (i - (ohne.length - 1) / 2) * 7, o.x));
+    mitP.forEach((k, i) => {
+      const y = o.cy + (i - (mitP.length - 1) / 2) * 20, bw = Math.round(k.label.length * 5.6 + 12), x = o.x - 4 - bw;
+      zieh(k, y, x);
+      const klick = k.typ === 'hinweis' ? `data-a="wahl" data-typ="kante" data-id="${esc(k.hid)}" tabindex="0" role="button"` : `data-a="wahl" data-typ="knoten" data-id="${esc(o.wid)}" tabindex="0" role="button"`;
+      const sel = w && w.typ === 'kante' && w.id === k.hid;
+      pillen += `<g class="pille${k.gruppe ? ' gr' : ''}${anK.has(k.id) ? ' an' : ''}${sel ? ' sel' : ''}${k.aus ? ' aus' : ''}" ${klick} aria-label="Kante ${esc(kn[k.von].name)} nach ${esc(o.name)}, ${esc(k.label)}"><title>${esc(kn[k.von].name)} → ${esc(o.name)}${k.gruppe ? ', Gruppe ' + esc(k.gruppe) : ''}${k.aus ? ', abgeschaltet' : ''}</title><rect x="${x}" y="${y - 8}" width="${bw}" height="16" rx="8"/><text x="${x + bw / 2}" y="${y + 3.6}" text-anchor="middle">${esc(k.label)}</text></g>`;
+    });
+  });
+  const titel = ['Sensoren', 'Merkmale', 'Muster', 'Fragen und Zustände', 'Antworten'];
+  const knoten = Object.values(kn).map((o) => {
+    const sel = w && w.typ === o.typ && w.id === o.wid && !(o.kl === 'antwort');
+    return `<button class="kn kn-${o.kl || o.typ}${an.has(o.id) ? ' an' : ''}${sel ? ' sel' : ''}" style="left:${o.x}px;top:${o.y}px;width:${B}px;height:${o.h}px" data-a="wahl" data-typ="${o.typ}" data-id="${esc(o.wid)}" title="${esc(o.name)}"><span class="kn-n">${esc(o.name)}</span><span class="kn-s"><i class="punkt${o.z ? ' z-' + o.z : ''}"></i>${esc(o.st)}</span></button>`;
+  }).join('');
+  const BR = X(4) + B + 4, HO = OBEN + H + 6;
+  return `<div class="netz-layout"><section class="karte"><header><h2>Schlussnetz</h2><small>${Object.keys(kn).length} Knoten, ${K.length} Kanten</small></header>
+    <div class="karte-in"><div class="legende"><span>Zahlenschild „+3 / −2“ anklicken: Gewicht ändern (trifft zu / trifft nicht zu)</span><span>Kasten anklicken: Einstellungen</span><span>gestrichelt umrandet: Kante in einer Gruppe</span></div>
+    <div class="rollen" id="netz-rahmen"><div class="netz${w ? ' hat-wahl' : ''}" style="width:${BR}px;height:${HO}px">
+      <svg class="netz-svg" width="${BR}" height="${HO}" role="group" aria-label="Kanten des Schlussnetzes">${pfade}${pillen}</svg>
+      ${titel.map((t, i) => `<span class="spalte-kopf" style="left:${X(i)}px">${t}</span>`).join('')}${knoten}
+    </div></div></div></section>
+    <aside class="karte editor" id="editor"><div class="karte-in">${vEditor(D, U, M, K)}</div></aside></div>`;
+}
+function regler(e, text, wert, min, max, step, anz) { return `<div class="regler"><label for="r-${e}">${esc(text)}<output id="o-${e}">${esc(anz)}</output></label><input type="range" id="r-${e}" data-e="${e}" min="${min}" max="${max}" step="${step}" value="${esc(wert)}"></div>`; }
+function zahlFeld(e, text, wert, einheit, step) { return `<div class="feld"><label class="fl" for="n-${e}">${esc(text)}</label><span class="mit-einheit"><input type="number" id="n-${e}" data-e="${e}" value="${esc(wert)}" step="${step || 1}">${einheit ? `<span>${esc(einheit)}</span>` : ''}</span></div>`; }
+const SCHLUSS = (U) => `<div class="knoepfe"><button class="k haupt" data-a="uebernehmen"${U.laeuft ? ' disabled' : ''}>Übernehmen</button><button class="k" data-a="pruefen"${U.laeuft ? ' disabled' : ''}>${U.laeuft ? 'Rechnet …' : 'Prüfen (Nachrechner, 7 Tage)'}</button><button class="k leise" data-a="schliessen">Schließen</button></div>`;
+function kListe(titel, ks, M, raus, kn) {
+  if (!ks.length) return '';
+  const nm = (id) => { const t = id.slice(0, 1), w = id.slice(2); return t === 'q' ? w : M.namen[w] || w; };
+  return `<h4>${titel}</h4><ul class="kliste">${ks.map((k) => `<li><span>${esc(nm(raus ? k.nach : k.von))}</span><span>${esc(k.label || (k.typ === 'eingang' ? 'Eingang' : k.typ))}</span></li>`).join('')}</ul>`;
+}
+function vEditor(D, U, M, K) {
+  const w = U.wahl;
+  if (!w) return `<h3>Nichts ausgewählt</h3><p class="klein">Ein Zahlenschild an einer Kante anklicken, um das Gewicht zu ändern. Einen Kasten anklicken, um seine Einstellungen zu sehen.</p>
+    <h4>So wird gerechnet</h4><p class="klein">Jede Kante gibt Punkte von −10 bis +10: einen Wert, wenn die Quelle zutrifft, und einen, wenn sie nicht zutrifft. „Weiß nicht“ gibt nie Punkte. Die Summe wird zur Wahrscheinlichkeit: 0 Punkte sind 50 %, +3 sind 95 %, −3 sind 5 %.</p>`;
+  const json = (o) => `<details class="json"><summary>Als JSON ansehen</summary><pre>${esc(JSON.stringify(o, null, 1))}</pre></details>`;
+  const zu = `<div class="knoepfe"><button class="k leise" data-a="schliessen">Schließen</button></div>`;
+  const E = U.entwurf, vgl = E && E.vergleich ? `<h4>Nachrechner, letzte 7 Tage</h4>${vergleichTabelle(M, E.vergleich, E.knoten)}` : E && E.fehler ? `<p class="hinweis schlecht">${esc(E.fehler)}</p>` : '';
+  if (w.typ === 'quelle') {
+    const q = ((D.netz && D.netz.quellen) || {})[w.id];
+    return `<h4>Sensor</h4><h3>${esc((q && q.name) || w.id)}</h3><code>${esc(w.id)}</code><p>${q ? 'Zustand: ' + esc(q.zustand) : 'Diese Quelle gibt es in Home Assistant nicht.'}</p>${kListe('Geht ein in', K.filter((k) => k.von === 'q:' + w.id), M, true)}<p class="klein">Gesundheit und Bewertung stehen unter „Messpunkte“.</p>${zu}`;
+  }
+  if (w.typ === 'kante') {
+    const h = M.L('hinweise').find((x) => x.id === w.id);
+    if (!h || !E) return `<p>Diese Kante gibt es nicht mehr.</p>${zu}`;
+    const f = E.f, gruppen = [...new Set(M.L('hinweise').map((x) => x.gruppe).filter(Boolean))];
+    const zahl = h.bedingung && (h.bedingung.art === 'zahl_ueber' || h.bedingung.art === 'zahl_unter');
+    return `<h4>Kante</h4><p class="weg">Von <b>${esc(h.name || h.quelle)}</b> nach <b>${esc(M.namen[h.frage] || h.frage)}</b></p><code>${esc(h.quelle)}</code>
+      ${regler('punkte', 'Punkte, wenn es zutrifft', f.punkte, -10, 10, 0.5, pkt(f.punkte))}
+      ${regler('punkte_nein', 'Punkte, wenn es nicht zutrifft', f.punkte_nein, -10, 10, 0.5, pkt(f.punkte_nein))}
+      <div class="feld"><label class="fl" for="t-gruppe">Gruppe (in einer Gruppe zählt nur die stärkste Kante)</label><input type="text" id="t-gruppe" data-e="gruppe" list="gruppen" value="${esc(f.gruppe || '')}" placeholder="keine Gruppe"><datalist id="gruppen">${gruppen.map((g) => `<option value="${esc(g)}">`).join('')}</datalist></div>
+      ${zahl ? `<p class="klein">Vergleich: Wert ${h.bedingung.art === 'zahl_ueber' ? 'über' : 'unter'} ${esc(h.bedingung.wert)}. Mit Unschärfe wird die harte Grenze weich: bei ${esc(h.bedingung.wert)} zählt die Kante halb, erst ab der Unschärfe darüber oder darunter voll.</p>${zahlFeld('unschaerfe', 'Unschärfe um den Grenzwert (0 = harte Grenze)', f.unschaerfe, '', 'any')}` : ''}
+      <label class="haken"><input type="checkbox" data-e="aktiv"${f.aktiv ? ' checked' : ''}>Kante zählt (aktiv)</label>
+      ${vgl}${SCHLUSS(U)}${json(h)}`;
+  }
+  if (w.typ === 'merkmal') {
+    const m = M.L('merkmale').find((x) => x.id === w.id);
+    if (!m) return `<p>Dieses Merkmal gibt es nicht mehr.</p>${zu}`;
+    const s = ((D.netz && D.netz.merkmale) || {})[m.id] || {};
+    const ARTEN = { bedingung: 'Bedingung mit Nachwirkung', mindestens: 'Kombination (k von n)', zaehler: 'Zähler', folge: 'Muster: Ablauf in Schritten', uhrzeit: 'Tageszeit' };
+    let mitte = '';
+    if (m.art === 'folge' || m.art === 'mindestens') mitte += `<div class="feld"><span class="fl">${m.art === 'folge' ? 'Schritte in dieser Reihenfolge' : `Mindestens ${esc(m.anzahl)} davon`}</span><ol class="schritte">${(m.teile || []).map((t) => `<li>${esc(t.name || t.quelle)}</li>`).join('')}</ol></div>`;
+    if ((m.ohne || []).length) mitte += `<div class="feld"><span class="fl">Bricht ab bei</span><div class="chips">${m.ohne.map((t) => `<span class="chip">${esc(t.name || t.quelle)}</span>`).join('')}</div></div>`;
+    if (m.art === 'uhrzeit') mitte += `<p>Von ${esc(m.von)} bis ${esc(m.bis)}${(m.tage || []).length ? ', nur an ' + m.tage.map((t) => ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][t]).join(', ') : ''}</p>`;
+    if (m.innerhalb_s) mitte += `<p class="klein">Zeitfenster: ${dauer(m.innerhalb_s)}</p>`;
+    if (m.nachwirkung_s) mitte += `<p class="klein">Wirkt nach: ${dauer(m.nachwirkung_s)}</p>`;
+    return `<h4>Merkmal: ${esc(ARTEN[m.art] || m.art)}</h4><h3>${esc(m.name || m.id)}</h3><p class="klein">Kennung <code>${esc(m.id)}</code> · Jetzt: ${esc(s.grund || 'unbekannt')}</p>${mitte}
+      ${kListe('Eingänge', K.filter((k) => k.nach === 'm:' + m.id), M)}${kListe('Wird verwendet von', K.filter((k) => k.von === 'm:' + m.id), M, true)}${json(m)}${zu}`;
+  }
+  const n = M.knoten(w.id), art = M.art[w.id];
+  if (!n) return `<p>Diesen Knoten gibt es nicht mehr.</p>${zu}`;
+  const kopf = `<h4>${art === 'frage' ? 'Frage: Ja oder Nein' : art === 'ortsfrage' ? 'Ortsfrage: in welchem Raum' : 'Zustandsknoten: genau ein Wert gilt'}</h4><h3>${esc(n.name || n.id)}</h3><p class="klein">Kennung <code>${esc(n.id)}</code></p>`;
+  const listen = kListe('Eingänge', K.filter((k) => k.nach === 'k:' + n.id), M) + kListe('Wird verwendet von', K.filter((k) => k.von === 'k:' + n.id), M, true);
+  if (art === 'frage' && E) {
+    const f = E.f, beide = f.kosten_falsch_ja > 0 && f.kosten_falsch_nein > 0;
+    const grenze = beide ? Math.min(98, Math.max(2, Math.round((100 * f.kosten_falsch_ja) / (f.kosten_falsch_ja + f.kosten_falsch_nein) + 5))) : n.kippen_ja;
+    return `${kopf}${regler('startwert', 'Grundannahme ohne jeden Hinweis', f.startwert, -6, 6, 0.5, pkt(f.startwert))}
+      <p class="klein">Welcher Fehler ist schlimmer? Sind beide Werte über 0, ergibt sich daraus, ab wann die Antwort auf Ja springt. 0 = feste Grenzen (${esc(n.kippen_ja)} % / ${esc(n.kippen_nein)} %).</p>
+      ${regler('kosten_falsch_ja', 'Ein falsches Ja kostet', f.kosten_falsch_ja, 0, 10, 1, zz(f.kosten_falsch_ja))}
+      ${regler('kosten_falsch_nein', 'Ein falsches Nein kostet', f.kosten_falsch_nein, 0, 10, 1, zz(f.kosten_falsch_nein))}
+      <p class="klein" id="grenze-text">Ja ab ${esc(grenze)} %.</p>
+      ${zahlFeld('mindestdauer_s', 'Antwort wechselt erst, wenn sie so lange gilt', f.mindestdauer_s, 'Sekunden', 5)}
+      ${vgl}${SCHLUSS(U)}${listen}${json(n)}`;
+  }
+  if (art === 'zustand' && E) {
+    const wege = Object.keys(n.wege || {}).map((von) => `<span class="chip">${esc(von)} → ${esc((n.wege[von] || []).join(', ') || 'nirgends')}</span>`).join('');
+    return `${kopf}<div class="feld"><span class="fl">Werte</span><div class="chips">${(n.werte || []).map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div></div>
+      ${wege ? `<div class="feld"><span class="fl">Erlaubte Wege</span><div class="chips">${wege}</div></div>` : ''}
+      ${(n.tore || []).length ? `<div class="feld"><span class="fl">Tore (Weg nur offen, wenn die Quelle zutrifft)</span><div class="chips">${n.tore.map((t) => `<span class="chip">${esc(t.von)} → ${esc(t.nach)}: ${esc(t.name || t.quelle)}</span>`).join('')}</div></div>` : ''}
+      ${(n.ursachen || []).length ? `<div class="feld"><span class="fl">Verborgene Ursachen</span><div class="chips">${n.ursachen.map((u) => `<span class="chip">${esc(u.name || u.id)}</span>`).join('')}</div></div>` : ''}
+      <h4>Beobachtungen</h4><p class="klein">„Trifft“: wie oft die Quelle anschlägt, wenn der Wert stimmt. „Sonst“: wie oft sie anschlägt, wenn ein anderer Wert stimmt.</p>
+      ${E.f.beobachtungen.map((b, i) => `<div class="beob"><b>${esc(b.name || b.id)}</b><small>spricht für ${esc(b.wert)}${b.ursache ? ', nur wenn „' + esc(b.ursache) + '“ zutrifft' : ''}</small>
+        ${regler(`b:${i}:trifft`, 'Trifft', b.trifft, 0.01, 0.99, 0.01, Math.round(b.trifft * 100) + ' %')}${regler(`b:${i}:sonst`, 'Sonst', b.sonst, 0.01, 0.99, 0.01, Math.round(b.sonst * 100) + ' %')}</div>`).join('') || leer('Keine Beobachtungen.')}
+      ${vgl}${SCHLUSS(U)}${listen}${json(n)}`;
+  }
+  return `${kopf}<p class="klein">Diese Knotenart lässt sich hier ansehen. Ändern geht über den KI-Dialog oder das Regelwerk.</p>${listen}${json(n)}${zu}`;
+}
+/* Entwurf des Regelwerks aus der offenen Bearbeitung (für den Nachrechner) und die Änderung zum Speichern. */
+function entwurfAenderung(D, U) {
+  const E = U.entwurf, M = modell(D.netz);
+  if (!E) return null;
+  const rw = klon(M.rw);
+  if (E.typ === 'kante') {
+    const felder = { punkte: E.f.punkte, punkte_nein: E.f.punkte_nein, gruppe: E.f.gruppe ? E.f.gruppe : null, aktiv: !!E.f.aktiv };
+    const alt = (rw.hinweise || []).find((h) => h.id === E.id) || {};
+    if (alt.bedingung && E.f.unschaerfe !== undefined) felder.bedingung = { ...alt.bedingung, unschaerfe: Math.max(0, E.f.unschaerfe || 0) };
+    Object.assign(alt, felder);
+    return { art: 'hinweis', eintrag_id: E.id, felder, regelwerk: rw, grund: 'Panel: Kante geändert' };
+  }
+  if (E.typ === 'frage') {
+    const felder = { startwert: E.f.startwert, kosten_falsch_ja: E.f.kosten_falsch_ja, kosten_falsch_nein: E.f.kosten_falsch_nein, mindestdauer_s: E.f.mindestdauer_s };
+    Object.assign((rw.fragen || []).find((h) => h.id === E.id) || {}, felder);
+    return { art: 'frage', eintrag_id: E.id, felder, regelwerk: rw, grund: 'Panel: Frage geändert' };
+  }
+  const felder = { beobachtungen: klon(E.f.beobachtungen) };
+  Object.assign((rw.zustaende || []).find((h) => h.id === E.id) || {}, felder);
+  return { art: 'zustand', eintrag_id: E.id, felder, regelwerk: rw, grund: 'Panel: Beobachtungen geändert' };
+}
+function waehle(D, U, typ, id) {
+  const M = modell(D.netz);
+  U.wahl = { typ, id }; U.entwurf = null;
+  if (typ === 'kante') { const h = M.L('hinweise').find((x) => x.id === id); if (h) U.entwurf = { typ, id, knoten: h.frage, f: { punkte: h.punkte, punkte_nein: h.punkte_nein || 0, gruppe: h.gruppe || '', aktiv: h.aktiv !== false } }; if (h && h.bedingung && /^zahl_/.test(h.bedingung.art)) U.entwurf.f.unschaerfe = h.bedingung.unschaerfe || 0; }
+  else if (typ === 'knoten') {
+    const n = M.knoten(id);
+    if (n && M.art[id] === 'frage') U.entwurf = { typ: 'frage', id, knoten: id, f: { startwert: n.startwert || 0, kosten_falsch_ja: n.kosten_falsch_ja || 0, kosten_falsch_nein: n.kosten_falsch_nein || 0, mindestdauer_s: n.mindestdauer_s || 0 } };
+    else if (n && M.art[id] === 'zustand') U.entwurf = { typ: 'zustand', id, knoten: id, f: { beobachtungen: klon(n.beobachtungen || []) } };
+  }
+}
+
+/* ---------- Ansicht: Messen ---------- */
+function vMessen(D, U) {
+  const M = modell(D.netz), N = D.nach, P = D.pruef;
+  let kz;
+  if (!N) kz = leer(U.laeuft === 'nach' ? 'Der Nachrechner läuft …' : 'Noch nicht nachgerechnet. Der Nachrechner lässt das Regelwerk über die aufgezeichneten letzten 7 Tage laufen.');
+  else {
+    const ids = Object.keys(N.kennzahlen || {});
+    kz = ids.length ? `<div class="rollen"><table style="min-width:640px"><thead><tr><th>Knoten</th><th class="r">Treffer an Prüfpunkten</th><th class="r">Wechsel pro Tag</th><th class="r">Flattern</th><th class="r">Verzug bis richtig</th><th class="r">„unbekannt“</th></tr></thead><tbody>${ids.map((k) => { const x = N.kennzahlen[k]; return `<tr><td>${esc(M.namen[k] || k)}</td><td class="r">${x.pruefpunkte ? `${esc(x.treffer)} von ${esc(x.pruefpunkte)} (${proz(x.treffer_anteil)})` : 'keine Prüfpunkte'}</td><td class="r">${zz(x.wechsel_pro_tag)}</td><td class="r">${esc(x.flattern)}</td><td class="r">${x.verzug_s === null || x.verzug_s === undefined ? '–' : dauer(x.verzug_s)}</td><td class="r">${proz(x.unbekannt_anteil)}</td></tr>`; }).join('')}</tbody></table></div><p class="klein rand">${esc(N.meldungen)} aufgezeichnete Meldungen, ${esc(N.rechnungen)} Rechnungen${N.abgebrochen ? ', vorzeitig abgebrochen (zu viele Rechnungen)' : ''}. Flattern: Antworten, die kürzer als 2 Minuten hielten.</p>` : leer('Der Nachrechner hat keine Knoten gefunden.');
+  }
+  const punkte = ((P && P.pruefpunkte) || []).slice(-30).reverse();
+  const quote = (P && P.je_knoten) || {};
+  const qz = Object.keys(quote).map((k) => `<tr><td>${esc(M.namen[k] || k)}</td><td class="r">${esc(quote[k].treffer)} von ${esc(quote[k].anzahl)}</td><td class="r">${proz(quote[k].anzahl ? quote[k].treffer / quote[k].anzahl : null)}</td></tr>`).join('');
+  const anker = M.L('anker');
+  return `<div class="stapel">
+    <section class="karte"><header><h2>Kennzahlen je Knoten</h2><small>Nachrechner über die letzten 7 Tage</small></header><div class="karte-in"><div class="knoepfe"><button class="k haupt" data-a="nachrechnen"${U.laeuft ? ' disabled' : ''}>${U.laeuft === 'nach' ? 'Rechnet …' : 'Nachrechnen (7 Tage)'}</button></div></div>${kz}</section>
+    <div class="zwei">
+     <section class="karte"><header><h2>Trefferquote</h2><small>Rückmeldungen und sichere Momente zusammen</small></header>${qz ? `<div class="rollen"><table><thead><tr><th>Knoten</th><th class="r">Richtig</th><th class="r">Anteil</th></tr></thead><tbody>${qz}</tbody></table></div>` : leer('Noch keine Prüfpunkte.')}</section>
+     <section class="karte"><header><h2>Sichere Momente</h2><small>Ereignisse, bei denen die Wahrheit feststeht</small></header>${anker.length ? `<div class="rollen"><table><thead><tr><th>Ereignis</th><th>Dann gilt sicher</th><th></th></tr></thead><tbody>${anker.map((a) => `<tr><td>${esc(a.name || a.id)}<br><code>${esc(a.quelle)}</code></td><td>${esc(M.namen[a.knoten] || a.knoten)}: ${esc(wertText(M, a.wert))}</td><td>${a.aktiv === false ? marke('neutral', 'aus') : a.wirkt === false ? marke('neutral', 'misst nur') : marke('blau', 'wirkt')}</td></tr>`).join('')}</tbody></table></div>` : leer('Noch keine sicheren Momente eingerichtet. Ohne sie lässt sich nicht messen, ob eine Änderung besser ist.')}</section>
+    </div>
+    <section class="karte"><header><h2>Letzte Prüfpunkte</h2><small>was HomeBrain unmittelbar davor meinte</small></header>${punkte.length ? `<div class="rollen"><table style="min-width:560px"><thead><tr><th>Wann</th><th>Woher</th><th>Knoten</th><th>HomeBrain meinte</th><th>Richtig war</th><th></th></tr></thead><tbody>${punkte.map((p) => `<tr><td>${zeit(p.zeit)}</td><td>${esc(String(p.quelle || 'meldung').replace('anker:', 'sicherer Moment: ').replace(/^meldung$/, 'Rückmeldung'))}</td><td>${esc(M.namen[p.knoten] || p.knoten)}</td><td>${esc(wertText(M, p.vermutung))}${p.sicherheit === undefined ? '' : ' ' + esc(p.sicherheit) + ' %'}</td><td>${esc(wertText(M, p.richtig))}</td><td>${marke(p.treffer ? 'gut' : 'schlecht', p.treffer ? 'richtig' : 'falsch')}</td></tr>`).join('')}</tbody></table></div>` : leer('Noch keine Prüfpunkte.')}</section></div>`;
+}
+
+/* ---------- Ansicht: Messpunkte ---------- */
+function ampel(g) {
+  if (!g.verfuegbar) return ['rot', 'nicht erreichbar'];
+  if ((g.widerspruch || 0) >= 0.25) return ['gelb', 'widerspricht oft'];
+  if ((g.alter_s || 0) > 172800) return ['gelb', 'lange still'];
+  return ['gruen', 'in Ordnung'];
+}
+function vMesspunkte(D, U) {
+  const M = modell(D.netz), B = D.bew;
+  const kopf = `<section class="karte"><header><h2>Messpunkte bewerten</h2><small>Maßstab sind die Prüfpunkte der letzten 7 Tage</small></header><div class="karte-in"><p class="klein">Welche Quellen und Kanten tragen, welche schaden, welche fehlen? Die Weglass-Probe rechnet jede Kante einmal ohne sie nach und dauert länger.</p><div class="knoepfe"><button class="k haupt" data-a="bewerten"${U.laeuft ? ' disabled' : ''}>${U.laeuft === 'bew' ? 'Rechnet …' : 'Bewerten'}</button><button class="k" data-a="bewerten-abl"${U.laeuft ? ' disabled' : ''}>Mit Weglass-Probe</button></div>${B && B.hinweis ? `<p class="hinweis">${esc(B.hinweis)}</p>` : ''}</div></section>`;
+  if (!B) return `<div class="stapel">${kopf}</div>`;
+  const ges = (B.gesundheit || []).map((g) => { const a = ampel(g); return `<tr><td><span class="ampel ${a[0]}"><i></i>${a[1]}</span></td><td><code>${esc(g.quelle)}</code></td><td class="r">${g.alter_s === null || g.alter_s === undefined ? '–' : 'vor ' + dauer(g.alter_s)}</td><td class="r">${g.widerspruch === null || g.widerspruch === undefined ? '–' : proz(g.widerspruch)}</td><td class="r">${(g.kanten || []).length}</td></tr>`; }).join('');
+  const abl = {}; (B.ablation || []).forEach((a) => (abl[a.knoten + '|' + a.kante] = a));
+  const hatAbl = !!(B.ablation && B.ablation.length);
+  const bew = (B.bewertung || []).map((k) => {
+    const a = abl[k.knoten + '|' + k.kante];
+    const h = k.art === 'hinweis' ? M.L('hinweise').find((x) => x.id === k.kante) : null;
+    const weg = h && h.aktiv !== false && (['schadet', 'stumm'].includes(k.urteil) || (a && a.urteil === 'schadet'));
+    return `<tr><td>${esc(M.namen[k.knoten] || k.knoten)}</td><td>${esc((h && h.name) || k.kante)}${h && h.aktiv === false ? ' ' + marke('neutral', 'aus') : ''}</td><td class="r">${esc(k.n)}</td><td class="r">${esc(k.richtig)}</td><td class="r">${esc(k.falsch)}</td><td class="r">${esc(k.still)}</td><td>${urteilMarke(k.urteil)}</td>${hatAbl ? `<td class="r">${a ? `${esc(a.treffer_mit)} → ${esc(a.treffer_ohne)}` : '–'}</td><td>${a ? urteilMarke(a.urteil) : ''}</td>` : ''}<td>${weg ? `<button class="k" data-a="abschalten" data-id="${esc(k.kante)}">Abschalten</button>` : ''}</td></tr>`;
+  }).join('');
+  const kand = (B.kandidaten || []).map((k, i) => `<tr><td><code>${esc(k.quelle)}</code></td><td>${esc(k.zustand)}</td><td>${esc(M.namen[k.knoten] || k.knoten)}: ${esc(wertText(M, k.wert))}</td><td class="r">${proz(k.trifft_bei_wahr)}</td><td class="r">${proz(k.trifft_sonst)}</td><td class="r">${esc(k.n)}</td><td class="r">${pkt(k.wert === 'off' ? -k.vorschlag_punkte : k.vorschlag_punkte)}</td><td>${M.art[k.knoten] === 'frage' ? `<button class="k" data-a="kandidat" data-i="${i}">Als Kante vorschlagen</button>` : '<span class="klein">über den KI-Dialog einbauen</span>'}</td></tr>`).join('');
+  return `<div class="stapel">${kopf}
+    <section class="karte"><header><h2>Bewertung je Kante</h2><small>${esc(B.pruefpunkte)} Prüfpunkte</small></header>${bew ? `<div class="rollen"><table style="min-width:720px"><thead><tr><th>Knoten</th><th>Kante</th><th class="r">Prüfpunkte</th><th class="r">Sprach richtig</th><th class="r">Sprach falsch</th><th class="r">Still</th><th>Urteil</th>${hatAbl ? '<th class="r">Treffer mit → ohne</th><th>Weglass-Probe</th>' : ''}<th></th></tr></thead><tbody>${bew}</tbody></table></div><p class="klein rand">„trägt“: sprach an mindestens 3 von 4 Prüfpunkten für die Wahrheit. „schadet“: meist dagegen. „stumm“: hat nie etwas beigetragen.</p>` : leer('Noch keine Prüfpunkte mit Kanten-Werten. Sie entstehen bei sicheren Momenten und Rückmeldungen.')}</section>
+    <section class="karte"><header><h2>Gesundheit der Quellen</h2><small>${(B.gesundheit || []).length} Quellen im Netz</small></header>${ges ? `<div class="rollen"><table style="min-width:560px"><thead><tr><th>Gesundheit</th><th>Quelle</th><th class="r">Letzte Meldung</th><th class="r" title="Anteil der Zeit, in der die Quelle etwas anderes sagt als die Antwort">Widerspricht</th><th class="r">Kanten</th></tr></thead><tbody>${ges}</tbody></table></div>` : leer('Das Netz nutzt noch keine Quellen.')}</section>
+    <section class="karte"><header><h2>Kandidaten: Quellen, die noch fehlen</h2><small>noch nicht genutzt, passten an den Prüfpunkten gut zur Wahrheit</small></header>${kand ? `<div class="rollen"><table style="min-width:760px"><thead><tr><th>Quelle</th><th>Zustand</th><th>Spricht für</th><th class="r">Liegt an, wenn es stimmt</th><th class="r">Liegt sonst an</th><th class="r">Prüfpunkte</th><th class="r">Vorschlag</th><th></th></tr></thead><tbody>${kand}</tbody></table></div><p class="klein rand">Ein Vorschlag, kein Beweis: Bei wenigen Prüfpunkten kann der Zusammenhang Zufall sein. Nach dem Anlegen im Nachrechner prüfen.</p>` : leer(B.kandidaten ? 'Keine Kandidaten gefunden. Es braucht mindestens 8 Prüfpunkte je Knoten.' : 'Kandidaten wurden nicht gesucht.')}</section></div>`;
+}
+function kandidatEintrag(M, k) {
+  const slug = (k.quelle.split('.')[1] || 'quelle').replace(/[^a-z0-9_]/g, '_');
+  let id = ('kand_' + slug + '_' + String(k.zustand).toLowerCase().replace(/[^a-z0-9_]/g, '_')).slice(0, 50).replace(/_+$/, '');
+  const da = new Set(M.L('hinweise').map((h) => h.id));
+  for (let i = 2; da.has(id); i++) id = id.slice(0, 46) + '_' + i;
+  return { id, frage: k.knoten, name: `${k.quelle} ist ${k.zustand}`, quelle: k.quelle, bedingung: { art: 'zustand_ist', wert: k.zustand }, punkte: k.wert === 'off' ? -k.vorschlag_punkte : k.vorschlag_punkte, herkunft: 'Kandidat' };
+}
+
+/* ---------- Ansicht: Neues Netz (KI) ---------- */
+function vKi(D, U) {
+  const K = U.ki, M = modell(D.netz), E = K.ergebnis;
+  const gespraech = K.dialog.length ? `<div class="gespraech">${K.dialog.map((d) => `<div class="rede ${d.rolle === 'nutzer' ? 'ich' : 'ki'}"><small>${d.rolle === 'nutzer' ? 'Du' : 'KI'}</small><p>${esc(d.text)}</p></div>`).join('')}</div>` : '';
+  let erg = '';
+  if (K.fertig) erg = `<section class="karte"><div class="karte-in"><p>${marke('gut', 'Übernommen')} Das Netz ist jetzt Teil der normalen Verbesserung (Messen, Messpunkte, Verlauf).</p><div class="knoepfe"><button class="k" data-a="ki-neu">Neuen Dialog beginnen</button></div></div></section>`;
+  else if (E) {
+    const liste = (t, kl, xs) => (xs && xs.length ? `<h4>${t}</h4><ul class="punkte ${kl}">${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
+    const AKT = { hinzufuegen: 'neu', aendern: 'geändert', entfernen: 'entfernt' };
+    erg = `<section class="karte"><header><h2>Antwort der KI</h2></header><div class="karte-in">
+      ${E.rueckfrage ? `<div class="rede ki"><small>KI fragt</small><p>${esc(E.rueckfrage)}</p></div><div class="feld"><label class="fl" for="ki-rueck">Deine Antwort</label><textarea id="ki-rueck" data-ki="rueckText" rows="3">${esc(K.rueckText)}</textarea></div><div class="knoepfe"><button class="k haupt" data-a="ki-weiter">Antwort ins Gespräch übernehmen</button></div><p class="klein">Danach oben erneut senden oder die neue Anfrage kopieren.</p>` : ''}
+      ${E.erklaerung ? `<p>${esc(E.erklaerung)}</p>` : ''}
+      ${(E.aenderungen || []).length ? `<h4>Änderungen am Netz</h4><ul class="punkte">${E.aenderungen.map((a) => `<li>${marke('blau', AKT[a.aktion] || a.aktion)} ${esc(a.art)} <code>${esc(a.id)}</code></li>`).join('')}</ul>` : E.rueckfrage ? '' : leer('Die KI schlägt keine Änderung vor.')}
+      ${liste('Das ging nicht', 'schlecht', E.fehler)}${liste('Warnungen', 'warn', E.warnungen)}${liste('Diese Messpunkte fehlen laut KI', '', E.messpunkte_fehlen)}
+      ${E.entwurf && !(E.fehler || []).length ? `${K.vergleich ? `<h4>Nachrechner: jetzt gegen Entwurf</h4>${vergleichTabelle(M, K.vergleich)}` : ''}<div class="knoepfe"><button class="k" data-a="ki-nachrechnen"${U.laeuft ? ' disabled' : ''}>${U.laeuft === 'ki-nach' ? 'Rechnet …' : 'Nachrechnen'}</button><button class="k haupt" data-a="ki-uebernehmen"${U.laeuft ? ' disabled' : ''}>Übernehmen</button></div><details class="json"><summary>Entwurf als JSON ansehen</summary><pre>${esc(JSON.stringify(E.entwurf, null, 1))}</pre></details>` : E.entwurf ? `<p class="hinweis schlecht">Der Entwurf hat Fehler und lässt sich so nicht übernehmen. Sag der KI im Gespräch, was nicht ging.</p>` : ''}
+    </div></section>`;
+  }
+  return `<div class="stapel">
+    <section class="karte"><header><h2>1. Was soll HomeBrain wissen?</h2><small>mit einer KI einen Anfang für ein Netz finden</small></header><div class="karte-in">
+      <div class="feld"><label class="fl" for="ki-ziel">Beschreibe in eigenen Worten, welche Frage das Haus beantworten soll</label><textarea id="ki-ziel" data-ki="ziel" rows="3" placeholder="Zum Beispiel: Ich möchte wissen, ob gerade jemand im Arbeitszimmer arbeitet.">${esc(K.ziel)}</textarea></div>
+      <label class="haken"><input type="checkbox" data-ki="mitNetz"${K.mitNetz ? ' checked' : ''}>bestehendes Netz mitgeben (zum Verbessern und Erweitern)</label>
+      <label class="haken"><input type="checkbox" data-ki="mitDaten"${K.mitDaten ? ' checked' : ''}>Datenauszug mitgeben (Prüfpunkte, Kennzahlen, Bewertung der Messpunkte, Kandidaten)</label>
+      ${gespraech}</div></section>
+    <section class="karte"><header><h2>2. Ansehen, was an die KI geht</h2></header><div class="karte-in">
+      <p class="hinweis">Namen von Personen, Räumen und Geräten sind durch Schlüssel ersetzt. Was du selbst schreibst, geht so hinaus, bekannte Namen werden ersetzt.</p>
+      <div class="knoepfe"><button class="k" data-a="ki-anfrage"${U.laeuft ? ' disabled' : ''}>${U.laeuft === 'ki-anfrage' ? 'Lädt …' : 'Zeigen, was an die KI geht'}</button>${K.anfrage ? `<button class="k" data-a="ki-kopieren">Anfrage kopieren</button>` : ''}</div>
+      ${K.anfrage ? `<details class="json" open><summary>Anfrage (${esc(K.anfrage.zeichen)} Zeichen, ${esc(K.anfrage.schluessel)} Schlüssel)</summary><pre id="ki-anfrage-text">${esc(K.anfrage.anfrage)}</pre></details>${(K.anfrage.legende || []).length ? `<details class="json"><summary>Welcher Schlüssel ist welcher Sensor? (bleibt im Haus)</summary><p class="klein">Nennst du oben einen Sensor mit seinem genauen Namen, setzt HomeBrain selbst den Schlüssel ein. Du kannst auch gleich den Schlüssel schreiben, zum Beispiel „q007 ist der Stuhl“. Dann erfährt die KI aber, dass es um einen Stuhl geht.</p><table><thead><tr><th>Schlüssel</th><th>Name</th><th>Entität</th></tr></thead><tbody>${K.anfrage.legende.map((l) => `<tr><td><code>${esc(l.schluessel)}</code></td><td>${esc(l.name)}</td><td><code>${esc(l.klartext)}</code></td></tr>`).join('')}</tbody></table></details>` : ''}` : ''}</div></section>
+    <section class="karte"><header><h2>3. Senden oder Antwort einfügen</h2></header><div class="karte-in">
+      <div class="knoepfe"><button class="k haupt" data-a="ki-senden"${U.laeuft ? ' disabled' : ''}>${U.laeuft === 'ki-senden' ? 'Die KI denkt nach …' : 'An die KI senden'}</button></div>
+      ${K.keinDienst ? `<p class="hinweis">In Home Assistant ist kein KI-Dienst (AI Task) eingerichtet. Du kannst die Anfrage oben kopieren, sie einer KI deiner Wahl geben und die Antwort hier einfügen.</p>` : ''}
+      <div class="feld"><label class="fl" for="ki-antwort">Oder: Antwort der KI hier einfügen</label><textarea id="ki-antwort" data-ki="antwortText" rows="4">${esc(K.antwortText)}</textarea></div>
+      <div class="knoepfe"><button class="k" data-a="ki-antwort"${U.laeuft ? ' disabled' : ''}>Eingefügte Antwort lesen</button></div></div></section>
+    ${erg}</div>`;
+}
+
+/* ---------- Ansicht: Verlauf ---------- */
+function vVerlauf(D, U) {
+  const M = modell(D.netz), W = (D.netz && D.netz.warnungen) || [], V = D.verlauf || [];
+  const AKT = { setzen: 'Ganzes Regelwerk ersetzt', aendern: 'Geändert', hinzufuegen: 'Neu', entfernen: 'Entfernt', zuruecknehmen: 'Zurückgenommen' };
+  return `<div class="stapel">
+    <section class="karte"><header><h2>Warnungen der Prüfung</h2><small>${W.length} offen</small></header>${W.length ? W.map((w) => `<div class="posten">${marke('warn', 'Warnung')}<p>${esc(w)}</p></div>`).join('') : leer('Keine Warnungen. Das Regelwerk ist in Ordnung.')}</section>
+    <section class="karte"><header><h2>Verlauf</h2><small>${V.length} Einträge, Version ${esc(M.rw.version === undefined ? '–' : M.rw.version)}</small></header>
+    ${V.length ? V.map((v) => `<div class="verlauf-zeile"><span class="klein">${zeit(v.zeit)}${v.wer ? '<br>' + esc(v.wer) : ''}</span><span class="vt"><b>${esc(AKT[v.aktion] || v.aktion)}</b>${v.art && v.art !== 'regelwerk' ? ` ${esc(v.art)} <code>${esc(v.id)}</code>` : ''}${v.grund ? `<br><span class="klein">${esc(v.grund)}</span>` : ''}</span><button class="k" data-a="zurueck" data-nr="${esc(v.nr)}"${U.laeuft ? ' disabled' : ''}>Zurücknehmen</button></div>`).join('') : leer('Noch keine Änderungen.')}</section></div>`;
+}
+
+const REITER = [['antworten', 'Antworten'], ['netz', 'Netz'], ['messen', 'Messen'], ['messpunkte', 'Messpunkte'], ['ki', 'Neues Netz (KI)'], ['verlauf', 'Verlauf']];
+const ANSICHT = { antworten: vAntworten, netz: vNetz, messen: vMessen, messpunkte: vMesspunkte, ki: vKi, verlauf: vVerlauf };
+const neuerZustand = () => ({ reiter: 'antworten', offen: new Set(), rueck: null, wahl: null, entwurf: null, laeuft: null, ki: { ziel: '', mitNetz: true, mitDaten: false, dialog: [], anfrage: null, antwortText: '', rueckText: '', ergebnis: null, vergleich: null, fertig: false, keinDienst: false } });
+
+const STIL = `
+:host{--hb-akzent:var(--primary-color,#0277bd);--hb-karte:var(--card-background-color,#fff);--hb-bg:var(--primary-background-color,#f1f3f6);--hb-flaeche:var(--secondary-background-color,#edf0f4);--hb-text:var(--primary-text-color,#1a1f25);--hb-text2:var(--secondary-text-color,#5a6671);--hb-linie:var(--divider-color,#dce1e7);--hb-gut:var(--success-color,#2e7d32);--hb-warn:var(--warning-color,#a86400);--hb-schlecht:var(--error-color,#c62828);--hb-gegen:#c8772a;--hb-auf:var(--text-primary-color,#fff);--hb-mono:ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,monospace;
+ display:block;min-height:100vh;background:var(--hb-bg);color:var(--hb-text);font-family:var(--paper-font-body1_-_font-family,Roboto,"Segoe UI",system-ui,sans-serif);font-size:14px;line-height:1.45;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+.seite{max-width:1280px;margin:0 auto;padding:12px 16px 40px;display:flex;flex-direction:column;gap:12px}
+h1,h2,h3,h4,p{margin:0}h2{font-size:15px;font-weight:500}h3{font-size:14px;font-weight:500}
+h4{font-size:11px;font-weight:500;color:var(--hb-text2);text-transform:uppercase;letter-spacing:.06em}
+code{font-family:var(--hb-mono);font-size:11.5px;color:var(--hb-text2);overflow-wrap:anywhere}
+small,.klein{font-size:12px;color:var(--hb-text2)}.rand{padding:8px 16px 12px}
+:focus-visible{outline:2px solid var(--hb-akzent);outline-offset:2px}
+.kopf{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}.kopf h1{font-size:19px;font-weight:500}
+.kopf .stand{color:var(--hb-text2);font-size:12.5px}.kopf .rechts{margin-left:auto}
+.menue{display:none;background:none;border:0;color:var(--hb-text);font-size:22px;line-height:1;padding:4px 8px;cursor:pointer}
+:host(.schmal) .menue{display:block}
+.reiter{display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid var(--hb-linie);scrollbar-width:none}
+.reiter button{flex:none;background:none;border:0;border-bottom:2px solid transparent;color:var(--hb-text2);font:inherit;font-weight:500;padding:9px 13px;cursor:pointer;white-space:nowrap}
+.reiter button[aria-selected="true"]{color:var(--hb-akzent);border-bottom-color:var(--hb-akzent)}
+.karte{background:var(--hb-karte);border:1px solid var(--hb-linie);border-radius:10px;min-width:0}
+.karte>header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:12px 16px 0}.karte>header small{margin-left:auto}
+.karte-in{padding:12px 16px 14px;display:flex;flex-direction:column;gap:10px}
+.stapel{display:flex;flex-direction:column;gap:12px}
+.zwei{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px;align-items:start}
+.k{font:inherit;font-weight:500;font-size:13px;color:var(--hb-akzent);background:var(--hb-karte);border:1px solid var(--hb-linie);border-radius:8px;padding:6px 12px;cursor:pointer;white-space:nowrap}
+.k:hover{border-color:var(--hb-akzent)}.k.haupt{background:var(--hb-akzent);border-color:var(--hb-akzent);color:var(--hb-auf)}
+.k:disabled{opacity:.45;cursor:default}.k.leise{color:var(--hb-text2)}
+.knoepfe{display:flex;flex-wrap:wrap;gap:8px}.rollen{overflow-x:auto;min-width:0}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--hb-linie);vertical-align:middle}
+th{font-size:11px;font-weight:500;color:var(--hb-text2);text-transform:uppercase;letter-spacing:.05em;white-space:nowrap}
+tr:last-child td{border-bottom:0}td.r,th.r{text-align:right}
+.marke{display:inline-flex;font-size:12px;border-radius:99px;padding:1px 9px;border:1px solid currentColor;white-space:nowrap}
+.marke.gut{color:var(--hb-gut)}.marke.warn{color:var(--hb-warn)}.marke.schlecht{color:var(--hb-schlecht)}.marke.neutral{color:var(--hb-text2)}.marke.blau{color:var(--hb-akzent)}
+.ampel{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12.5px}.ampel i{width:10px;height:10px;border-radius:50%;background:var(--hb-gut)}
+.ampel.gelb i{background:var(--hb-warn);border-radius:2px}.ampel.rot i{background:var(--hb-schlecht);border-radius:0;transform:rotate(45deg)}
+.leer{color:var(--hb-text2);padding:14px 16px}
+.hinweis{font-size:12.5px;color:var(--hb-warn);border:1px dashed var(--hb-warn);border-radius:8px;padding:6px 10px}.hinweis.schlecht{color:var(--hb-schlecht);border-color:var(--hb-schlecht)}
+.antw-liste{list-style:none;margin:0;padding:0}.antw{border-bottom:1px solid var(--hb-linie);padding:12px 16px}.antw:last-child{border-bottom:0}
+.antw-kopf{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.1fr) 110px auto;gap:6px 16px;align-items:center}
+.antw-frage{display:flex;flex-direction:column;min-width:0}.antw-frage b{font-weight:500;font-size:14.5px}
+.antw-wert{display:flex;flex-direction:column;gap:3px;min-width:0}.wert{font-size:17px;font-weight:500}
+.sicher{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--hb-text2);white-space:nowrap}
+.mess{flex:1;max-width:120px;height:6px;background:var(--hb-flaeche);border-radius:3px;overflow:hidden}.mess i{display:block;height:100%;background:var(--hb-akzent)}
+.antw-seit{color:var(--hb-text2);font-size:12.5px}
+@media (max-width:760px){.antw-kopf{grid-template-columns:minmax(0,1fr) auto}.antw-frage,.antw-kopf .knoepfe{grid-column:1/-1}}
+.rueck{margin-top:10px;padding:10px 12px;background:var(--hb-flaeche);border-radius:8px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.warum{margin-top:10px;padding:10px 12px;border:1px solid var(--hb-linie);border-radius:8px;display:flex;flex-direction:column;gap:6px}
+.bz{display:grid;grid-template-columns:minmax(0,1fr) 110px 48px;gap:2px 10px;align-items:center}.bz-t{display:flex;flex-direction:column;min-width:0}
+.bz-p{text-align:right;font-weight:500}.bz.aus{opacity:.55}
+.balken{position:relative;height:8px;background:var(--hb-flaeche);border-radius:2px}
+.balken:not(.ganz)::after{content:"";position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:var(--hb-text2)}
+.balken i{position:absolute;top:0;bottom:0}.balken i.pos{left:50%;background:var(--hb-akzent)}.balken i.neg{right:50%;background:var(--hb-gegen)}.balken.ganz i.pos{left:0}
+@media (max-width:480px){.bz{grid-template-columns:minmax(0,1fr) 48px}.bz-t{grid-column:1/-1}}
+.summe{font-size:12.5px;border-top:1px dashed var(--hb-linie);padding-top:6px}
+.legende{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--hb-text2)}.legende span{display:inline-flex;align-items:center;gap:5px}.legende i{width:14px;height:8px;border-radius:2px;display:inline-block}
+.netz-layout{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:12px;align-items:start}
+@media (max-width:980px){.netz-layout{grid-template-columns:minmax(0,1fr)}}
+.netz{position:relative}.netz-svg{position:absolute;inset:0;overflow:visible}
+.spalte-kopf{position:absolute;top:0;font-size:11px;font-weight:500;color:var(--hb-text2);text-transform:uppercase;letter-spacing:.06em;white-space:nowrap}
+.kn{position:absolute;text-align:left;background:var(--hb-karte);color:var(--hb-text);border:1px solid var(--hb-linie);border-radius:8px;padding:4px 8px;display:flex;flex-direction:column;justify-content:center;gap:2px;font:inherit;cursor:pointer;overflow:hidden}
+.kn:hover{border-color:var(--hb-akzent)}.kn-quelle{background:var(--hb-flaeche)}.kn-frage,.kn-ortsfrage,.kn-zustand{border-width:2px}.kn-zustand{border-radius:22px;padding-inline:14px}
+.kn-antwort{background:color-mix(in srgb,var(--hb-akzent) 14%,var(--hb-karte));border-color:transparent}
+.kn-n{font-size:12px;line-height:1.25;font-weight:500;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.kn-s{font-size:11px;color:var(--hb-text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:5px}
+.punkt{flex:none;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--hb-text2)}.punkt.z-ja{background:var(--hb-akzent);border-color:var(--hb-akzent)}.punkt.z-unb{background:var(--hb-warn);border-color:var(--hb-warn);border-radius:1px}
+.kn.sel{border-color:var(--hb-akzent);box-shadow:0 0 0 3px color-mix(in srgb,var(--hb-akzent) 25%,transparent)}
+.netz.hat-wahl .kn:not(.an){opacity:.4}
+.ka{fill:none;stroke:var(--hb-text2);stroke-width:1.1;opacity:.6}.ka-eingang{stroke-dasharray:3 3}.ka-tor{stroke-dasharray:7 3}.ka.aus{stroke-dasharray:1 4}
+.ka.an{stroke:var(--hb-akzent);stroke-width:2;opacity:1}.netz.hat-wahl .ka:not(.an){opacity:.15}
+.pille{cursor:pointer}.pille rect{fill:var(--hb-karte);stroke:var(--hb-text2)}.pille text{font-size:10.5px;fill:var(--hb-text);font-family:inherit}
+.pille.gr rect{stroke:var(--hb-akzent);stroke-dasharray:3 2}.pille.aus{opacity:.5}.pille:hover rect{stroke:var(--hb-akzent)}
+.pille.sel rect{fill:var(--hb-akzent);stroke:var(--hb-akzent)}.pille.sel text{fill:var(--hb-auf)}.netz.hat-wahl .pille:not(.an){opacity:.3}
+.editor{position:sticky;top:12px}@media (max-width:980px){.editor{position:static}}
+.regler{display:flex;flex-direction:column;gap:2px}.regler label,.fl{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--hb-text2)}
+.regler output{color:var(--hb-text);font-weight:500;font-size:14px}input[type=range]{width:100%;accent-color:var(--hb-akzent);margin:2px 0}
+.feld{display:flex;flex-direction:column;gap:3px;min-width:0}
+input[type=text],input[type=number],textarea{font:inherit;color:var(--hb-text);background:var(--hb-flaeche);border:1px solid transparent;border-bottom-color:var(--hb-text2);border-radius:6px 6px 0 0;padding:6px 8px;min-width:0;width:100%}
+textarea{resize:vertical}.mit-einheit{display:flex;align-items:center;gap:8px}.mit-einheit span{color:var(--hb-text2);font-size:12.5px;white-space:nowrap}
+.chips{display:flex;flex-wrap:wrap;gap:5px}.chip{font-size:12px;background:var(--hb-flaeche);border-radius:99px;padding:2px 10px}
+.schritte{margin:0;padding-left:20px}.beob{display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--hb-linie);padding-top:8px}.beob b{font-weight:500}
+.kliste{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}.kliste li{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;border:1px solid var(--hb-linie);border-radius:6px;padding:5px 8px}.kliste li span:last-child{color:var(--hb-text2);white-space:nowrap}
+pre{margin:0;font-family:var(--hb-mono);font-size:11.5px;background:var(--hb-flaeche);border-radius:8px;padding:10px;overflow:auto;max-height:320px;white-space:pre-wrap;overflow-wrap:anywhere}
+details.json>summary{cursor:pointer;color:var(--hb-akzent);font-size:12.5px}details.json>pre{margin-top:6px}
+.haken{display:flex;align-items:center;gap:6px;font-size:13px}.haken input{accent-color:var(--hb-akzent)}
+.posten{border-bottom:1px solid var(--hb-linie);padding:12px 16px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}.posten:last-child{border-bottom:0}
+.verlauf-zeile{display:grid;grid-template-columns:104px minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:9px 16px;border-bottom:1px solid var(--hb-linie)}.verlauf-zeile:last-child{border-bottom:0}.verlauf-zeile b{font-weight:500}
+@media (max-width:560px){.verlauf-zeile{grid-template-columns:minmax(0,1fr) auto}.verlauf-zeile .vt{grid-column:1/-1;grid-row:2}}
+.gespraech{display:flex;flex-direction:column;gap:8px}.rede{border-radius:8px;padding:8px 12px;background:var(--hb-flaeche);max-width:72ch}.rede.ich{align-self:flex-end;background:color-mix(in srgb,var(--hb-akzent) 14%,var(--hb-karte))}
+.punkte{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px}.punkte.schlecht{color:var(--hb-schlecht)}.punkte.warn{color:var(--hb-warn)}
+#meldung{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;background:var(--hb-text);color:var(--hb-bg);border-radius:8px;padding:9px 16px;font-size:13px;max-width:calc(100vw - 32px);opacity:0;pointer-events:none;transition:opacity .2s;z-index:10}
+#meldung.da{opacity:1}@media (prefers-reduced-motion:reduce){#meldung{transition:none}}
+`;
+
+/* ---------- Element ---------- */
+const Basis = typeof HTMLElement === 'undefined' ? class {} : HTMLElement;
+class HomeBrainPanel extends Basis {
+  constructor() {
+    super();
+    this.D = { netz: null, pruef: null, nach: null, bew: null, verlauf: [] };
+    this.U = neuerZustand();
+    this._geladen = false;
+  }
+  set hass(h) { this._hass = h; if (!this._geladen && this.isConnected !== false) { this._geladen = true; this._start(); } }
+  set narrow(v) { this._narrow = !!v; if (this.classList) this.classList.toggle('schmal', this._narrow); }
+  set panel(p) { this._panel = p; }
+  connectedCallback() {
+    if (!this.shadowRoot) {
+      const s = this.attachShadow({ mode: 'open' });
+      s.innerHTML = `<style>${STIL}</style><div class="seite"><div class="kopf"><button class="menue" data-a="menue" aria-label="Menü">☰</button><h1>HomeBrain</h1><span class="stand" id="stand"></span><span class="rechts"><button class="k" data-a="neu-laden">Aktualisieren</button></span></div><div class="reiter" role="tablist" id="reiter"></div><main id="inhalt"><p class="leer">Lädt …</p></main></div><div id="meldung" role="status" aria-live="polite"></div>`;
+      s.addEventListener('click', (ev) => this._klick(ev));
+      s.addEventListener('keydown', (ev) => { const g = ev.target.closest && ev.target.closest('g.pille'); if (g && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); this._aktion(g.dataset); } });
+      s.addEventListener('input', (ev) => this._eingabe(ev));
+    }
+    if (this.classList) this.classList.toggle('schmal', !!this._narrow);
+    this._takt = setInterval(() => this._auto(), 30000);
+    if (this._hass && !this._geladen) { this._geladen = true; this._start(); }
+  }
+  disconnectedCallback() { clearInterval(this._takt); }
+  $(s) { return this.shadowRoot.querySelector(s); }
+  async ws(msg) { return this._hass.callWS(msg); }
+  melde(t) { const m = this.$('#meldung'); if (!m) return; m.textContent = t; m.classList.add('da'); clearTimeout(this._mt); this._mt = setTimeout(() => m.classList.remove('da'), 4000); }
+  fehler(err) { this.melde('Das hat nicht geklappt: ' + ((err && err.message) || err)); }
+
+  async _start() { await this.lade(); this.zeichne(); }
+  async lade() {
+    try {
+      const [netz, pruef, verlauf] = await Promise.all([this.ws({ type: 'homebrain/netz' }), this.ws({ type: 'homebrain/pruefpunkte' }), this.ws({ type: 'homebrain/verlauf' })]);
+      Object.assign(this.D, { netz, pruef, verlauf });
+    } catch (err) { this.fehler(err); }
+  }
+  async _auto() {
+    const U = this.U, a = this.shadowRoot && this.shadowRoot.activeElement;
+    if (!this._hass || U.reiter !== 'antworten' || U.rueck || U.laeuft || (a && /INPUT|TEXTAREA/.test(a.tagName))) return;
+    try { this.D.netz = await this.ws({ type: 'homebrain/netz' }); this.zeichne(); } catch (err) { /* nächster Takt */ }
+  }
+  zeichne() {
+    if (!this.shadowRoot) return;
+    const U = this.U, D = this.D, alt = this.$('#netz-rahmen'), sl = alt ? alt.scrollLeft : 0;
+    this.$('#reiter').innerHTML = REITER.map(([id, t]) => `<button role="tab" aria-selected="${U.reiter === id}" data-a="reiter" data-id="${id}">${t}</button>`).join('');
+    const rw = D.netz && D.netz.regelwerk;
+    this.$('#stand').textContent = rw ? `Regelwerk Version ${rw.version}` : '';
+    this.$('#inhalt').innerHTML = D.netz ? ANSICHT[U.reiter](D, U) : '<p class="leer">HomeBrain antwortet nicht. Bitte „Aktualisieren“ versuchen.</p>';
+    const neu = this.$('#netz-rahmen'); if (neu) neu.scrollLeft = sl;
+  }
+  _klick(ev) { const t = ev.target.closest && ev.target.closest('[data-a]'); if (!t || t.disabled) return; this._aktion(t.dataset); }
+  _eingabe(ev) {
+    const t = ev.target, U = this.U;
+    if (t.dataset && t.dataset.ki) { U.ki[t.dataset.ki] = t.type === 'checkbox' ? t.checked : t.value; if (t.dataset.ki !== 'antwortText' && t.dataset.ki !== 'rueckText') U.ki.anfrage = null; return; }
+    const e = t.dataset && t.dataset.e, E = U.entwurf;
+    if (!e || !E) return;
+    const v = t.type === 'checkbox' ? t.checked : t.type === 'text' ? t.value : parseFloat(t.value);
+    if (typeof v === 'number' && isNaN(v)) return;
+    E.vergleich = null;
+    if (e.startsWith('b:')) { const [, i, f] = e.split(':'); E.f.beobachtungen[+i][f] = v; } else E.f[e] = v;
+    const o = this.shadowRoot.getElementById('o-' + e);
+    if (o) o.textContent = e.startsWith('b:') ? Math.round(v * 100) + ' %' : e.startsWith('kosten') ? zz(v) : pkt(v);
+    const g = this.$('#grenze-text');
+    if (g && E.typ === 'frage') { const f = E.f; g.textContent = f.kosten_falsch_ja > 0 && f.kosten_falsch_nein > 0 ? `Ja ab ${Math.min(98, Math.max(2, Math.round((100 * f.kosten_falsch_ja) / (f.kosten_falsch_ja + f.kosten_falsch_nein) + 5)))} %.` : 'Es gelten die festen Grenzen.'; }
+  }
+  /* Nach dem Speichern lädt die Integration neu: kurz warten, dann alles frisch holen. */
+  async _gespeichert(text) {
+    this.melde(text + ' HomeBrain lädt neu …');
+    await new Promise((r) => setTimeout(r, 1500));
+    this.D.nach = null; this.D.bew = null;
+    await this.lade();
+    if (this.U.wahl) waehle(this.D, this.U, this.U.wahl.typ, this.U.wahl.id);
+  }
+  async _mit(marke, tun) {
+    const U = this.U;
+    if (U.laeuft) return;
+    U.laeuft = marke; this.zeichne();
+    try { await tun(); } catch (err) { if (err && err.code === 'kein_ki_dienst') U.ki.keinDienst = true; else this.fehler(err); }
+    U.laeuft = null; this.zeichne();
+  }
+  _kiMsg(type) { const K = this.U.ki; return { type, ziel: K.ziel, dialog: K.dialog, mit_netz: K.mitNetz, mit_daten: K.mitDaten }; }
+  async _aktion(d) {
+    const U = this.U, D = this.D, K = U.ki, a = d.a;
+    const kiZiel = () => { if (K.ziel.trim().length < 3) { this.melde('Bitte zuerst beschreiben, was HomeBrain wissen soll.'); return false; } return true; };
+    switch (a) {
+      case 'menue': this.dispatchEvent(new CustomEvent('hass-toggle-menu', { bubbles: true, composed: true })); return;
+      case 'reiter': U.reiter = d.id; break;
+      case 'neu-laden': await this.lade(); this.melde('Aktualisiert.'); break;
+      case 'warum': U.offen.has(d.id) ? U.offen.delete(d.id) : U.offen.add(d.id); break;
+      case 'rueck': U.rueck = U.rueck === d.id ? null : d.id; break;
+      case 'melden': return this._mit('melden', async () => { await this.ws({ type: 'homebrain/melden', knoten: d.id, wert: d.wert }); U.rueck = null; await this.lade(); this.melde('Rückmeldung gespeichert. Sie steht als Prüfpunkt unter „Messen“.'); });
+      case 'wahl': U.reiter = 'netz'; waehle(D, U, d.typ, d.id); this.zeichne(); if (typeof window !== 'undefined' && window.innerWidth <= 980) { const e = this.$('#editor'); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'start' }); } return;
+      case 'schliessen': U.wahl = null; U.entwurf = null; break;
+      case 'pruefen': return this._mit('pruefen', async () => { const x = entwurfAenderung(D, U); if (!x) return; try { const r = await this.ws({ type: 'homebrain/nachrechnen', tage: 7, regelwerk: x.regelwerk }); U.entwurf.vergleich = r.vergleich || {}; U.entwurf.fehler = null; } catch (err) { U.entwurf.fehler = 'Nachrechnen ging nicht: ' + ((err && err.message) || err); } });
+      case 'uebernehmen': return this._mit('speichern', async () => { const x = entwurfAenderung(D, U); if (!x) return; await this.ws({ type: 'homebrain/aendern', art: x.art, eintrag_id: x.eintrag_id, felder: x.felder, grund: x.grund }); await this._gespeichert('Übernommen. Rücknahme unter „Verlauf“.'); });
+      case 'nachrechnen': return this._mit('nach', async () => { D.nach = await this.ws({ type: 'homebrain/nachrechnen', tage: 7 }); });
+      case 'bewerten': case 'bewerten-abl': return this._mit('bew', async () => { D.bew = await this.ws({ type: 'homebrain/bewertung', tage: 7, ablation: a === 'bewerten-abl', kandidaten: true }); });
+      case 'abschalten': return this._mit('speichern', async () => { await this.ws({ type: 'homebrain/aendern', art: 'hinweis', eintrag_id: d.id, felder: { aktiv: false }, grund: 'Panel: Kante nach Bewertung abgeschaltet' }); await this._gespeichert('Kante abgeschaltet. Rücknahme unter „Verlauf“.'); });
+      case 'kandidat': return this._mit('speichern', async () => { const k = ((D.bew && D.bew.kandidaten) || [])[+d.i]; if (!k) return; await this.ws({ type: 'homebrain/hinzufuegen', art: 'hinweis', eintrag: kandidatEintrag(modell(D.netz), k), grund: 'Panel: Kandidat als Kante angelegt' }); await this._gespeichert('Kante angelegt. Bitte unter „Messen“ nachrechnen.'); });
+      case 'zurueck': return this._mit('speichern', async () => { await this.ws({ type: 'homebrain/zuruecknehmen', nr: +d.nr }); await this._gespeichert('Zurückgenommen.'); });
+      case 'ki-anfrage': if (!kiZiel()) return; return this._mit('ki-anfrage', async () => { K.anfrage = await this.ws(this._kiMsg('homebrain/ki/anfrage')); });
+      case 'ki-kopieren': try { await navigator.clipboard.writeText(K.anfrage.anfrage); this.melde('Anfrage kopiert.'); } catch (err) { this.melde('Kopieren ging nicht. Bitte den Text von Hand markieren.'); } return;
+      case 'ki-senden': if (!kiZiel()) return; K.keinDienst = false; return this._mit('ki-senden', async () => { K.ergebnis = await this.ws(this._kiMsg('homebrain/ki/senden')); K.vergleich = null; K.fertig = false; });
+      case 'ki-antwort': if (!K.antwortText.trim()) { this.melde('Bitte zuerst die Antwort der KI einfügen.'); return; } if (!K.anfrage) { this.melde('Bitte zuerst „Zeigen, was an die KI geht“ drücken. Die Antwort gehört zu genau dieser Anfrage.'); return; } return this._mit('ki-antwort', async () => { K.ergebnis = await this.ws({ type: 'homebrain/ki/antwort', text: K.antwortText }); K.vergleich = null; K.fertig = false; });
+      case 'ki-weiter': if (!K.rueckText.trim() || !K.ergebnis) return; K.dialog.push({ rolle: 'ki', text: K.ergebnis.rueckfrage }, { rolle: 'nutzer', text: K.rueckText.trim() }); K.rueckText = ''; K.antwortText = ''; K.ergebnis = null; K.anfrage = null; break;
+      case 'ki-nachrechnen': return this._mit('ki-nach', async () => { const r = await this.ws({ type: 'homebrain/nachrechnen', tage: 7, regelwerk: K.ergebnis.entwurf }); K.vergleich = r.vergleich || {}; });
+      case 'ki-uebernehmen': return this._mit('speichern', async () => { await this.ws({ type: 'homebrain/regelwerk/setzen', regelwerk: K.ergebnis.entwurf, grund: ('KI-Dialog: ' + K.ziel.trim()).slice(0, 120) }); K.fertig = true; await this._gespeichert('Übernommen.'); });
+      case 'ki-neu': U.ki = neuerZustand().ki; break;
+      default: return;
+    }
+    this.zeichne();
+  }
+}
+if (typeof customElements !== 'undefined' && !customElements.get('homebrain-panel')) customElements.define('homebrain-panel', HomeBrainPanel);
+if (typeof globalThis !== 'undefined' && globalThis.__HOMEBRAIN_TEST__) globalThis.__HOMEBRAIN_TEST__ = { ANSICHT, neuerZustand, waehle, entwurfAenderung, kandidatEintrag, modell, kanten, HomeBrainPanel };

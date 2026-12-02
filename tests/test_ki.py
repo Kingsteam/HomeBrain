@@ -1,0 +1,508 @@
+"""0.7: Umschlüsseln für die KI, Messpunkte bewerten, KI-Dialog, Panel.
+
+Alle Geräte simuliert, keine Hausdaten. Die Namen in diesen Tests sind erfunden;
+geprüft wird, dass keiner davon in dem Text landet, der an die KI ginge.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+import json
+from typing import Any
+
+from custom_components.homebrain import websocket as ws
+from custom_components.homebrain.anonym import (
+    Schluessel,
+    bereinige_text,
+    katalog_anonym,
+    pruefpunkte_anonym,
+    regelwerk_anonym,
+)
+from custom_components.homebrain.bewertung import ablation, bewerte_kanten, kandidaten
+from custom_components.homebrain.katalog import baue_katalog
+from custom_components.homebrain.ki import baue_anfrage, baue_entwurf, lies_antwort
+from custom_components.homebrain.nachrechner import Meldung
+from custom_components.homebrain.regelwerk import Regelwerk
+from custom_components.homebrain.schema import regelwerk_schema
+
+from .test_schlussnetz import T0, anker_regelwerk, radar_regelwerk, s
+
+GEHEIM = ("Erika", "Mustermann", "erika", "Kinderzimmer", "kinderzimmer", "Waldi", "waldi")
+
+
+def persoenliches_regelwerk() -> dict[str, Any]:
+    """Ein Regelwerk voller (erfundener) Namen in Kennungen, Texten und Zuständen."""
+    return {
+        "raeume": [
+            {
+                "id": "kinderzimmer",
+                "name": "Kinderzimmer von Erika",
+                "belegt": "binary_sensor.radar_kinderzimmer",
+            },
+            {"id": "flur", "name": "Flur", "belegt": "binary_sensor.radar_flur"},
+        ],
+        "merkmale": [
+            {
+                "id": "erika_tuer",
+                "name": "Erikas Tür war offen",
+                "quelle": "binary_sensor.tuer_kinderzimmer_erika",
+                "nachwirkung_s": 60,
+            }
+        ],
+        "fragen": [
+            {"id": "erika_schlaeft", "name": "Erika schläft", "beschreibung": "Erika Mustermann im Bett"}
+        ],
+        "hinweise": [
+            {
+                "id": "erika_handy",
+                "frage": "erika_schlaeft",
+                "name": "Handy von Erika lädt",
+                "quelle": "sensor.handy_erika_ladezustand",
+                "bedingung": {"art": "zustand_ist", "wert": "Lädt bei Erika"},
+                "punkte": 2,
+                "gruppe": "erika_geraete",
+            },
+            {
+                "id": "tuer_zu",
+                "frage": "erika_schlaeft",
+                "quelle": "merkmal.erika_tuer",
+                "punkte": -2,
+                "punkte_nein": 1,
+            },
+        ],
+        "ortsfragen": [{"id": "waldi_ort", "name": "Wo ist Waldi", "art": "tier"}],
+        "zustaende": [
+            {
+                "id": "waldi_lage",
+                "name": "Waldi",
+                "werte": ["kinderzimmer", "bei_erika", "weg"],
+                "wege": {"kinderzimmer": ["bei_erika"], "bei_erika": ["kinderzimmer", "weg"]},
+                "ursachen": [{"id": "sender_an_waldi", "name": "Sender an Waldi"}],
+                "beobachtungen": [
+                    {
+                        "id": "waldi_fern",
+                        "name": "Waldis Sender fern",
+                        "quelle": "device_tracker.waldi",
+                        "bedingung": {"art": "zustand_nicht", "wert": "home"},
+                        "wert": "weg",
+                        "ursache": "sender_an_waldi",
+                    }
+                ],
+            }
+        ],
+        "anker": [
+            {
+                "id": "erika_taste",
+                "name": "Erikas Nachtlicht",
+                "quelle": "event.nachtlicht_erika",
+                "knoten": "erika_schlaeft",
+                "wert": "on",
+            }
+        ],
+        "gewohnheiten": [{"id": "erika_abend", "knoten": "erika_schlaeft", "stunden": [0.5] * 24}],
+        "geaendert_von": "Erika Mustermann",
+        "grund": "Erika wollte das so",
+    }
+
+
+def _ohne_geheimes(x: Any) -> None:
+    text = json.dumps(x, ensure_ascii=False)
+    for wort in GEHEIM:
+        assert wort not in text, f"{wort!r} ginge an die KI"
+
+
+# --- Umschlüsseln ---------------------------------------------------------------
+
+
+def test_regelwerk_geht_ohne_namen_hinaus_und_kommt_gleich_zurueck():
+    daten = Regelwerk.from_dict(persoenliches_regelwerk())
+    assert daten.validate() == []
+    s_ = Schluessel()
+    anonym = regelwerk_anonym(s_, daten.to_dict())
+    _ohne_geheimes(anonym)
+    # technische Schlüssel statt Kennungen, das Format bleibt lesbar
+    assert anonym["fragen"][0]["id"] == "f01" and anonym["fragen"][0]["name"] == ""
+    assert (
+        anonym["hinweise"][0]["quelle"].startswith("q") and anonym["hinweise"][1]["quelle"] == "merkmal.m01"
+    )
+    assert anonym["hinweise"][0]["bedingung"]["wert"].startswith("s")  # freier Zustandstext
+    assert anonym["hinweise"][1]["bedingung"]["wert"] == "on"  # harmloser Zustand bleibt
+    assert anonym["zustaende"][0]["werte"][0] == "r01"  # Wert ist ein Raum
+    assert set(anonym["zustaende"][0]["wege"]) == {"r01", "w01"}
+    assert anonym["zustaende"][0]["werte"][2] == "weg"  # festes Wort bleibt
+    # Rückweg: Kennungen und Quellen stimmen wieder (Freitext bleibt leer)
+    zurueck = s_.zurueck(anonym)
+    echt = daten.to_dict()
+    assert zurueck["hinweise"][0]["quelle"] == "sensor.handy_erika_ladezustand"
+    assert zurueck["hinweise"][0]["bedingung"]["wert"] == "Lädt bei Erika"
+    assert zurueck["zustaende"][0]["wege"] == echt["zustaende"][0]["wege"]
+    assert [f["id"] for f in zurueck["fragen"]] == ["erika_schlaeft"]
+
+
+def test_unbekannter_text_wird_immer_zum_schluessel():
+    s_ = Schluessel()
+    assert s_.text("on") == "on" and s_.text("22:30") == "22:30" and s_.text("1.5") == "1.5"
+    assert s_.text("Erika ist da") == "s01" and s_.text("Erika ist da") == "s01"
+    assert s_.wandle({"Erika": {"punkte": 2, "Waldi": "weg"}}) == {"s02": {"punkte": 2, "s03": "weg"}}
+    assert s_.text("binary_sensor.homebrain_erika_schlaeft").startswith("binary_sensor.homebrain_s")
+
+
+def test_katalog_und_pruefpunkte_anonym():
+    katalog = baue_katalog(
+        [
+            {
+                "entity_id": "binary_sensor.radar_kinderzimmer",
+                "name": "Radar Kinderzimmer Erika",
+                "bereich": "kinderzimmer",
+                "attributes": {"device_class": "occupancy"},
+            },
+            {
+                "entity_id": "input_select.erika_modus",
+                "name": "Erika Modus",
+                "bereich": None,
+                "attributes": {"options": ["Erika lernt", "off"]},
+            },
+        ],
+        set(),
+    )
+    s_ = Schluessel()
+    anonym = katalog_anonym(s_, katalog)
+    _ohne_geheimes(anonym)
+    assert anonym[0] == {
+        "quelle": "q001",
+        "bereich": "r01",
+        "domaene": "binary_sensor",
+        "geraeteklasse": "occupancy",
+        "einheit": None,
+        "zustaende": ["on", "off"],
+        "attribute": [],
+        "im_regelwerk": False,
+    }
+    assert anonym[1]["zustaende"] == ["s01", "off"]
+    punkte = [
+        {
+            "zeit": "2026-01-05T22:15:00+00:00",
+            "knoten": "erika_schlaeft",
+            "vermutung": "off",
+            "richtig": "on",
+            "sicherheit": 70,
+            "kanten": {"erika_handy": 2.0},
+        },
+        {
+            "zeit": "2026-01-10T08:00:00+00:00",
+            "knoten": "waldi_ort",
+            "vermutung": "kinderzimmer",
+            "richtig": "kinderzimmer",
+            "kanten": {"kinderzimmer": {"Kamera sieht Waldi": 3.0}},
+        },
+    ]
+    aus = pruefpunkte_anonym(s_, punkte)
+    _ohne_geheimes(aus)
+    assert "2026" not in json.dumps(aus)  # kein Datum
+    assert aus[0]["stunde"] == 22 and aus[0]["tagtyp"] == "werktag" and aus[0]["abstand_s"] == 0
+    assert aus[1]["tagtyp"] == "wochenende" and aus[1]["treffer"] is True
+    assert aus[1]["knoten"] != aus[0]["knoten"]
+
+
+def test_freitext_des_nutzers_wird_bereinigt():
+    s_ = Schluessel()
+    namen = {"Erika Mustermann": "p01", "Erika": "p01", "Kinderzimmer": "r01", "Waldi": "p02"}
+    text = bereinige_text(s_, "Ich will wissen, ob Erika im Kinderzimmer schläft und wo waldi ist.", namen)
+    assert text == "Ich will wissen, ob p01 im r01 schläft und wo p02 ist."
+    assert bereinige_text(s_, "Erikas Zimmer", namen) == "Erikas Zimmer"  # nur ganze Wörter
+
+
+# --- Messpunkte bewerten --------------------------------------------------------
+
+
+def _punkt(sek: float, richtig: str, **kanten: float) -> dict[str, Any]:
+    return {"zeit": s(sek).isoformat(), "knoten": "mensch_raum_a", "richtig": richtig, "kanten": kanten}
+
+
+def test_bewertung_traegt_schadet_stumm():
+    rw = Regelwerk.from_dict(radar_regelwerk())
+    punkte = [
+        _punkt(
+            i * 600,
+            "on" if i % 2 else "off",
+            radar_belegt=3.0 if i % 2 else -3.0,
+            kamera_tier=-4.0 if i % 2 else 0.0,
+        )
+        for i in range(8)
+    ]
+    je = {z["kante"]: z for z in bewerte_kanten(rw, punkte)}
+    assert je["radar_belegt"]["urteil"] == "trägt" and je["radar_belegt"]["anteil"] == 1.0
+    assert je["kamera_tier"]["urteil"] == "schadet" and je["kamera_tier"]["falsch"] == 4
+    assert je["person_im_bett"]["urteil"] == "stumm" and je["person_im_bett"]["still"] == 8
+    assert bewerte_kanten(rw, punkte[:3])[0]["urteil"] == "zu wenig Prüfpunkte"
+
+
+def test_bewertung_zustandsknoten_und_ortsfrage():
+    rw = Regelwerk.from_dict(anker_regelwerk())
+    punkte = [
+        {
+            "zeit": s(i).isoformat(),
+            "knoten": "tier_wo",
+            "richtig": "innen",
+            "kanten": {"radar_innen": 1.0, "kamera_flur": 0.0},
+        }
+        for i in range(6)
+    ]
+    je = {z["kante"]: z for z in bewerte_kanten(rw, punkte)}
+    assert je["radar_innen"]["urteil"] == "trägt" and je["kamera_flur"]["urteil"] == "stumm"
+
+
+def _verlauf(tage: int) -> tuple[list[Meldung], list[dict[str, Any]]]:
+    """Radar zeigt die Wahrheit, die Kamera schlägt jeden Abend falsch an. Ein Schalter folgt der Wahrheit."""
+    start = T0 - timedelta(hours=12)
+    meldungen = [
+        Meldung(start, "binary_sensor.radar_a", "off"),
+        Meldung(start, "binary_sensor.kamera_a_tier", "off"),
+        Meldung(start, "binary_sensor.stuhl", "off"),
+        Meldung(start, "sensor.temperatur", "20.1"),
+    ]
+    wahrheit = []
+    for tag in range(tage):
+        t = start + timedelta(days=tag)
+        meldungen += [
+            Meldung(t + timedelta(hours=8), "binary_sensor.radar_a", "on"),
+            Meldung(t + timedelta(hours=8, minutes=5), "binary_sensor.stuhl", "on"),
+            Meldung(t + timedelta(hours=18), "binary_sensor.kamera_a_tier", "on"),
+            Meldung(t + timedelta(hours=20), "binary_sensor.radar_a", "off"),
+            Meldung(t + timedelta(hours=20), "binary_sensor.stuhl", "off"),
+            Meldung(t + timedelta(hours=20), "binary_sensor.kamera_a_tier", "off"),
+            Meldung(t + timedelta(hours=9), "sensor.temperatur", f"2{tag}.5"),
+        ]
+        wahrheit += [
+            {"zeit": t + timedelta(hours=12), "knoten": "mensch_raum_a", "wert": "on"},
+            {"zeit": t + timedelta(hours=19), "knoten": "mensch_raum_a", "wert": "on"},
+            {"zeit": t + timedelta(hours=23), "knoten": "mensch_raum_a", "wert": "off"},
+        ]
+    return meldungen, wahrheit
+
+
+def test_ablation_zeigt_welche_kante_schadet():
+    meldungen, wahrheit = _verlauf(3)
+    start = T0 - timedelta(hours=12)
+    kanten = [
+        {"knoten": "mensch_raum_a", "kante": "radar_belegt", "art": "hinweis"},
+        {"knoten": "mensch_raum_a", "kante": "kamera_tier", "art": "hinweis"},
+        {"knoten": "mensch_raum_a", "kante": "person_im_bett", "art": "hinweis"},
+        {"knoten": "mensch_raum_a", "kante": "gibt_es_nicht", "art": "hinweis"},
+    ]
+    aus = ablation(radar_regelwerk(), kanten, meldungen, start, start + timedelta(days=3), wahrheit=wahrheit)
+    je = {a["kante"]: a for a in aus}
+    assert set(je) == {"radar_belegt", "kamera_tier", "person_im_bett"}
+    assert je["radar_belegt"]["urteil"] == "nötig"
+    assert je["kamera_tier"]["urteil"] == "schadet" and je["kamera_tier"]["treffer_ohne"] == 9
+    assert je["person_im_bett"]["urteil"] == "entbehrlich"
+
+
+def test_kandidaten_finden_die_passende_quelle():
+    meldungen, wahrheit = _verlauf(4)
+    punkte = [{"zeit": w["zeit"].isoformat(), "knoten": w["knoten"], "richtig": w["wert"]} for w in wahrheit]
+    benutzt = {"binary_sensor.radar_a", "binary_sensor.kamera_a_tier"}
+    aus = kandidaten(punkte, meldungen, benutzt)
+    beste = aus[0]
+    assert (
+        beste["quelle"] == "binary_sensor.stuhl"
+        and beste["trifft_bei_wahr"] == 1.0
+        and beste["trifft_sonst"] == 0.0
+    )
+    assert beste["vorschlag_punkte"] == 3.0 and beste["n"] == 12
+    assert {k["quelle"] for k in aus} == {
+        "binary_sensor.stuhl"
+    }  # Temperatur hat zu viele Stufen, Radar ist benutzt
+    assert kandidaten(punkte[:5], meldungen, benutzt) == []  # zu wenige Prüfpunkte
+
+
+# --- KI-Dialog (rein) -----------------------------------------------------------
+
+
+def test_anfrage_enthaelt_nur_umgeschluesseltes():
+    s_ = Schluessel()
+    netz = regelwerk_anonym(s_, Regelwerk.from_dict(persoenliches_regelwerk()).to_dict())
+    ziel = bereinige_text(s_, "Schläft Erika?", {"Erika": s_.gib("person:Erika", "p")})
+    text = baue_anfrage(
+        ziel, [{"rolle": "ki", "text": "Welcher Raum?"}], [], regelwerk_schema(), netz, {"n": 1}
+    )
+    for wort in GEHEIM:
+        assert wort not in text
+    assert "Schläft p01?" in text and "Du: Welcher Raum?" in text and "## Bestehendes Netz" in text
+
+
+def test_antwort_lesen():
+    assert lies_antwort('Gern!\n```json\n{"rueckfrage": "Wo?"}\n```')["rueckfrage"] == "Wo?"
+    assert lies_antwort('Hier: {"erklaerung": "x"} Ende')["erklaerung"] == "x"
+    for kaputt in ("kein json", "[1, 2]"):
+        try:
+            lies_antwort(kaputt)
+        except ValueError:
+            continue
+        raise AssertionError(kaputt)
+
+
+def test_entwurf_aus_ki_antwort():
+    echt = Regelwerk.from_dict(persoenliches_regelwerk()).to_dict()
+    s_ = Schluessel()
+    regelwerk_anonym(s_, echt)
+    q_tuer = s_.hin["binary_sensor.tuer_kinderzimmer_erika"]
+    antwort = {
+        "rueckfrage": None,
+        "erklaerung": "f01 bekommt eine Kante aus q-Tür und ein Tageszeit-Merkmal.",
+        "hinzufuegen": {
+            "merkmale": [{"id": "nacht", "name": "Nacht", "art": "uhrzeit", "von": "21:00", "bis": "06:00"}],
+            "hinweise": [
+                {"id": "nachts", "frage": "f01", "quelle": "merkmal.nacht", "punkte": 2, "punkte_nein": -1},
+                {"id": "tuer_direkt", "frage": "f01", "quelle": q_tuer, "punkte": -1, "gruppe": "tuer"},
+            ],
+        },
+        "aendern": [{"art": "hinweis", "id": "h01", "felder": {"punkte": 1.5}}],
+        "entfernen": [{"art": "gewohnheit", "id": "g01"}, {"art": "hinweis", "id": "h99"}],
+        "messpunkte_fehlen": ["Ein Bettsensor in r01 würde helfen"],
+    }
+    e = baue_entwurf(echt, antwort, s_)
+    assert [a["id"] for a in e["aenderungen"]] == [
+        "nacht",
+        "nachts",
+        "tuer_direkt",
+        "erika_handy",
+        "erika_abend",
+    ]
+    assert len(e["fehler"]) == 1 and "h99" in e["fehler"][0]
+    neu = Regelwerk.from_dict(e["entwurf"])
+    assert neu.validate() == []
+    je = {h.id: h for h in neu.hinweise}
+    assert (
+        je["tuer_direkt"].quelle == "binary_sensor.tuer_kinderzimmer_erika"
+        and je["tuer_direkt"].herkunft == "KI"
+    )
+    assert je["nachts"].frage == "erika_schlaeft" and je["erika_handy"].punkte == 1.5
+    assert neu.gewohnheiten == []
+    # Tür direkt und Merkmal „Tür war offen“ beruhen auf demselben Sensor: Warnung
+    assert any("tuer_kinderzimmer_erika" in w for w in e["warnungen"])
+    assert echt["hinweise"][0]["punkte"] == 2  # das geltende Regelwerk bleibt unberührt
+
+
+def test_entwurf_meldet_erfundene_quelle_und_fehlenden_anker():
+    echt = radar_regelwerk()
+    s_ = Schluessel()
+    regelwerk_anonym(s_, echt)
+    antwort = {
+        "hinzufuegen": {
+            "fragen": [{"id": "neu", "name": "Neu"}],
+            "hinweise": [{"id": "erfunden", "frage": "neu", "quelle": "q777", "punkte": 2}],
+        }
+    }
+    e = baue_entwurf(echt, antwort, s_)
+    assert any("q777" in f for f in e["fehler"])
+    antwort["hinzufuegen"]["hinweise"][0]["quelle"] = s_.hin["binary_sensor.radar_a"]
+    e = baue_entwurf(echt, antwort, s_)
+    assert e["fehler"] == [] and any("keinen sicheren Moment" in w for w in e["warnungen"])
+    nur_frage = baue_entwurf(echt, {"rueckfrage": "In welchem Raum?"}, s_)
+    assert nur_frage["rueckfrage"] == "In welchem Raum?" and nur_frage["entwurf"] is None
+
+
+# --- in Home Assistant ----------------------------------------------------------
+
+
+async def _bereit(hass, setup, monkeypatch) -> None:
+    hass.states.async_set(
+        "binary_sensor.radar_kinderzimmer", "on", {"friendly_name": "Radar Kinderzimmer Erika"}
+    )
+    hass.states.async_set("binary_sensor.tuer_kinderzimmer_erika", "off", {"friendly_name": "Tür Erika"})
+    hass.states.async_set("sensor.handy_erika_ladezustand", "Lädt bei Erika")
+    hass.states.async_set("person.erika", "home", {"friendly_name": "Erika Mustermann"})
+    hass.states.async_set("binary_sensor.stuhl", "off", {"friendly_name": "Stuhl Erika"})
+    await setup(persoenliches_regelwerk())
+
+    async def lade(_hass, start, _ende, quellen):
+        return [Meldung(start, q, "off") for q in quellen]
+
+    monkeypatch.setattr(ws, "async_lade_meldungen", lade)
+
+
+async def test_ki_anfrage_ueber_websocket_ist_anonym(hass, setup, hass_ws_client, monkeypatch):
+    await _bereit(hass, setup, monkeypatch)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "homebrain/ki/anfrage",
+            "ziel": "Schläft Erika im Kinderzimmer? Der Stuhl Erika ist ein guter Sensor.",
+            "dialog": [{"rolle": "nutzer", "text": "Erika Mustermann geht um 21 Uhr ins Bett"}],
+            "mit_daten": True,
+        }
+    )
+    r = await client.receive_json()
+    assert r["success"], r
+    text = r["result"]["anfrage"]
+    for wort in GEHEIM:
+        assert wort not in text, wort
+    assert "## Datenauszug" in text and "## Sensorkatalog" in text
+    assert "geht um 21 Uhr ins Bett" in text
+    # Die Legende ist nur für die eigene Oberfläche: Klartext steht dort, aber nicht in der Anfrage
+    legende = r["result"]["legende"]
+    assert legende and all(z["schluessel"].startswith("q") and z["klartext"] not in text for z in legende)
+
+    # Antwort von Hand einfügen: Schlüssel werden zurückgesetzt, gespeichert wird nichts
+    f = next(z for z in text.split('"') if z == "f01")
+    antwort = {
+        "erklaerung": f"{f} wird vorsichtiger.",
+        "aendern": [{"art": "hinweis", "id": "h01", "felder": {"punkte": 1}}],
+    }
+    await client.send_json_auto_id({"type": "homebrain/ki/antwort", "text": json.dumps(antwort)})
+    e = (await client.receive_json())["result"]
+    assert e["erklaerung"] == "erika_schlaeft wird vorsichtiger."
+    assert e["aenderungen"] == [{"aktion": "aendern", "art": "hinweis", "id": "erika_handy"}]
+    assert e["entwurf"]["hinweise"][0]["punkte"] == 1
+    await client.send_json_auto_id({"type": "homebrain/regelwerk/get"})
+    assert (await client.receive_json())["result"]["hinweise"][0]["punkte"] == 2
+
+    await client.send_json_auto_id({"type": "homebrain/ki/senden", "ziel": "Schläft Erika?"})
+    assert (await client.receive_json())["error"]["code"] == "kein_ki_dienst"
+
+
+async def test_ki_senden_mit_ki_dienst(hass, setup, hass_ws_client, monkeypatch):
+    from homeassistant.core import SupportsResponse
+
+    await _bereit(hass, setup, monkeypatch)
+    gesehen: list[str] = []
+
+    async def dienst(call):
+        gesehen.append(call.data["instructions"])
+        return {"data": json.dumps({"rueckfrage": "In welchem Raum (r01 oder r02)?"})}
+
+    hass.services.async_register("ai_task", "generate_data", dienst, supports_response=SupportsResponse.ONLY)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "homebrain/ki/senden", "ziel": "Wo ist Waldi, wenn Erika schläft?"}
+    )
+    r = await client.receive_json()
+    assert r["success"], r
+    assert r["result"]["rueckfrage"] == "In welchem Raum (kinderzimmer oder flur)?"
+    assert len(gesehen) == 1
+    for wort in GEHEIM:
+        assert wort not in gesehen[0], wort
+
+
+async def test_netz_und_bewertung_ueber_websocket(hass, setup, hass_ws_client, monkeypatch):
+    await _bereit(hass, setup, monkeypatch)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "homebrain/netz"})
+    netz = (await client.receive_json())["result"]
+    assert set(netz["antworten"]) == {"erika_schlaeft", "waldi_ort", "waldi_lage"}
+    assert netz["merkmale"]["erika_tuer"]["antwort"] == "off"
+    assert netz["quellen"]["binary_sensor.tuer_kinderzimmer_erika"]["name"] == "Tür Erika"
+    await client.send_json_auto_id(
+        {"type": "homebrain/bewertung", "tage": 1, "ablation": True, "kandidaten": True}
+    )
+    r = await client.receive_json()
+    assert r["success"], r
+    assert {"bewertung", "gesundheit", "kennzahlen", "ablation", "kandidaten"} <= set(r["result"])
+
+
+async def test_panel_ist_angemeldet(hass, setup):
+    await setup(radar_regelwerk())
+    assert "homebrain" in hass.data["frontend_panels"]
+    panel = hass.data["frontend_panels"]["homebrain"]
+    assert panel.require_admin and "homebrain-panel.js?v=" in panel.config["_panel_custom"]["module_url"]

@@ -3,7 +3,7 @@
 Weltmodell des Hauses als Home-Assistant-Integration (`custom_components/homebrain`, Anzeigename **HomeBrain**, großes H und B). Beantwortet Fragen mit Ja/Nein, Sicherheit und Grund. **Schaltet nie etwas.** Besitzer ist kein Entwickler: Deutsch, einfache Sprache.
 
 ## Stand
-0.6.0 (Zweig `schlussnetz`, baut auf `phase-5-netz`): Muster (`folge`), Tageszeit, Zustandsknoten mit Wegen, Toren und verborgenen Ursachen, sichere Momente (Anker, Prüfpunkte), Gewohnheiten, Fehlerkosten, Bilanz, veraltete Quellen, Nachrechner, Sensor-Gesundheit; Rechenkern ohne HA. 0.5.0 (Zweig `phase-5-netz`, baut auf `phase-4-gewichte`): Schlussnetz Stufe 1 (Merkmale, Verweise `merkmal.`/`schluss.`, gewichtete Kanten mit `punkte_nein`, Gruppen, Rechnung in Netz-Reihenfolge). 0.4.0: alle Gewichte im Regelwerk, „weg“ gewogen, Attribut-Bedingungen, Schema und Sensorkatalog. Davor 0.3.0: Regelwerk, Rechenkern, Binärsensoren, Ortsfragen (`ort.py`), Dienst `homebrain.frage`, WebSocket-Befehle, Diagnose. Nur simuliert getestet.
+0.7.0 (Zweig `oberflaeche`, baut auf `schlussnetz`): Panel (`frontend/homebrain-panel.js`, reines JavaScript ohne Build), KI-Dialog für neue Netze, Umschlüsselung für die KI, Messpunkte bewerten (Kanten, Weglass-Probe, Kandidaten), Test-Instanz (`devtools/testinstanz`), unscharfe Zahlen-Vergleiche (`bedingung.unschaerfe`). 0.6.0 (Zweig `schlussnetz`, baut auf `phase-5-netz`): Muster (`folge`), Tageszeit, Zustandsknoten mit Wegen, Toren und verborgenen Ursachen, sichere Momente (Anker, Prüfpunkte), Gewohnheiten, Fehlerkosten, Bilanz, veraltete Quellen, Nachrechner, Sensor-Gesundheit; Rechenkern ohne HA. 0.5.0 (Zweig `phase-5-netz`, baut auf `phase-4-gewichte`): Schlussnetz Stufe 1 (Merkmale, Verweise `merkmal.`/`schluss.`, gewichtete Kanten mit `punkte_nein`, Gruppen, Rechnung in Netz-Reihenfolge). 0.4.0: alle Gewichte im Regelwerk, „weg“ gewogen, Attribut-Bedingungen, Schema und Sensorkatalog. Davor 0.3.0: Regelwerk, Rechenkern, Binärsensoren, Ortsfragen (`ort.py`), Dienst `homebrain.frage`, WebSocket-Befehle, Diagnose. Nur simuliert getestet.
 
 ## Regeln
 - Skill `ha-erweiterung` gilt: nie gegen die echte Installation entwickeln oder testen; keine Geheimnisse, keine persönlichen Daten, keine echten Entitätsnamen im Repo (auch nicht in Tests); kein Pull Request ohne Auftrag; auf Zweigen arbeiten, CI grün, dann Fast-Forward nach `main`.
@@ -27,6 +27,11 @@ Weltmodell des Hauses als Home-Assistant-Integration (`custom_components/homebra
 | `sensor.py` | Ortsfrage- und Zustandsknoten-Sensoren, Diagnose (Rechenzeit, Version) |
 | `entity.py` | Geräte je Bereich |
 | `services.py` | Dienst `homebrain.frage` |
+| `anonym.py` | Umschlüsseln für die KI: technische Schlüssel statt Namen und Kennungen, rein |
+| `bewertung.py` | Messpunkte bewerten: Kanten an Prüfpunkten, Weglass-Probe, Kandidaten, rein |
+| `ki.py` | KI-Dialog: Anfrage bauen, Antwort lesen, Entwurf bilden, rein |
+| `websocket_ki.py` | `homebrain/netz`, `bewertung`, `ki/anfrage`, `ki/senden`, `ki/antwort` |
+| `panel.py`, `frontend/` | Panel anmelden; die Oberfläche als eine JavaScript-Datei |
 | `aenderungen.py` | Einzel-Änderungen und Rücknahme (rein, ohne HA) |
 | `schema.py` | Regelwerk-Format als JSON Schema |
 | `katalog.py` | Sensorkatalog, Anonymisieren und Wiedereinsetzen (rein) |
@@ -44,5 +49,8 @@ ruff check . && ruff format --check . && python -m pytest -q
 - Feste Entitätskennungen `binary_sensor.homebrain_<frage>`, `sensor.homebrain_<ortsfrage>`, `sensor.homebrain_rechenzeit`, `sensor.homebrain_regelwerk_version`; nicht ändern, Automationen hängen daran.
 - Neue Logik gehört in `rechner.py` oder ein reines Modul, nie nach `core.py`: Sonst rechnet der Nachrechner anders als der Betrieb.
 - Eine Frage ohne `punkte_nein` hält ihre Antwort, wenn die Quelle endet (0 Punkte = 50 %, Hysterese). Das ist gewollt, überrascht aber in Tests.
+- **Nichts geht unverschlüsselt an eine KI.** Jeder neue Weg nach außen läuft durch `anonym.Schluessel`; neue Feldnamen dort in `FELDNAMEN` eintragen, sonst werden sie zu Schlüsseln (sicher, aber unlesbar). Test `test_ki.py` prüft mit erfundenen Namen, dass keiner hinausgeht.
+- Panel ohne Build: nach Änderungen an `homebrain-panel.js` reicht Neuladen im Browser nicht immer; die Prüfsumme in der URL ändert sich erst nach einem Neustart von Home Assistant.
+- Test-Instanz: `python devtools/testinstanz/start.py --neu` (Port 8129, Ordner außerhalb des Repos), beenden mit `pkill -f "homeassistant -c"`.
 - Speichern des Regelwerks lädt den Eintrag neu (`async_schedule_reload`).
 - `pytest-homeassistant-custom-component` bestimmt die getestete HA-Version (0.13.316 → HA 2026.2.3).

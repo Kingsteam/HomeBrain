@@ -25,6 +25,7 @@ from .const import (
     STORE_VERSION,
 )
 from .core import HomeBrainKern
+from .panel import async_panel_anmelden, panel_abmelden
 from .regelwerk import Regelwerk
 from .services import async_setup_services
 from .websocket import async_setup_websocket
@@ -88,6 +89,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeBrainConfigEntry) ->
     entry.runtime_data = daten
     async_setup_services(hass)
     async_setup_websocket(hass)
+    await async_panel_anmelden(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -97,6 +99,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeBrainConfigEntry) -
     if ok:
         entry.runtime_data.kern.async_stop()
     return ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: HomeBrainConfigEntry) -> None:
+    panel_abmelden(hass)
 
 
 def eintrag(hass: HomeAssistant) -> HomeBrainConfigEntry | None:

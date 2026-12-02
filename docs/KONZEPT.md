@@ -33,6 +33,23 @@ Merkmale, Fragen und Ortsfragen sind **Knoten**; jede Quelle ist eine **gewichte
 - **Nachrechner:** Derselbe Rechenkern läuft über die aufgezeichnete Vergangenheit. Eine Änderung gilt als besser, wenn sie an den Prüfpunkten öfter trifft und nicht mehr flattert. Ohne Prüfpunkte gibt es kein Urteil.
 - **Gewohnheiten** sind Kanten wie alle anderen (24 Werte je Stunde), sichtbar und änderbar; der Nachrechner schlägt sie aus dem Verlauf vor, übernimmt aber nichts selbst.
 
+## Unscharfe Vergleiche (ab 0.7)
+Ein Zahlen-Vergleich mit harter Grenze kippt bei kleinem Rauschen hin und her (20,1 = ja, 19,9 = nein) und tut bei 20,1 so sicher wie bei 35. Mit `unschaerfe` u wird daraus eine Rampe: unter Grenze − u zählt die Quelle gar nicht (0), auf der Grenze halb (0,5), ab Grenze + u voll (1), dazwischen gleichmäßig. Dieser Grad ist das p der Kante; der Beitrag ist wie bei Schlüssen |2p − 1| × `punkte` (p ≥ 0,5) bzw. × `punkte_nein`. Genau auf der Grenze sagt die Kante also nichts. Für `zahl_unter` gilt das Spiegelbild. Wo ein klares Ja/Nein gebraucht wird (Merkmale, Tore, sichere Momente, `seit_mindestens_s`), gilt Ja ab p ≥ 0,5; dort ändert die Unschärfe nichts. Als Unschärfe taugt die übliche Schwankung des Sensors. Bewusst nicht gebaut: volle Fuzzy-Logik mit eigenen Zugehörigkeits-Kurven und UND/ODER-Regeln; das Netz gewichtet schon selbst, eine zweite Logik daneben wäre schwer zu erklären.
+
+## Messpunkte: aufnehmen, bewerten, entfernen (ab 0.7)
+Ein Messpunkt ist eine Quelle mit ihrer Kante in einen Knoten. Sein Lebenslauf:
+1. **Vorschlag.** Von Hand, von der KI oder als Kandidat: Der Nachrechner sieht für jede noch nicht genutzte Quelle nach, welchen Zustand sie an den Prüfpunkten hatte. Lag ein Zustand fast immer an, wenn ein Wert stimmte, und sonst fast nie, trennt die Quelle gut.
+2. **Probe.** Der Entwurf mit der neuen Kante läuft im Nachrechner gegen das geltende Regelwerk. Übernommen wird nur, was an den Prüfpunkten nicht schlechter trifft und nicht mehr flattert.
+3. **Betrieb.** Jeder Prüfpunkt speichert, was jede Kante beigetragen hat. Daraus folgt je Kante ein Urteil: trägt (sprach meist für die Wahrheit), schadet (meist dagegen), stumm (sprach nie), unsicher.
+4. **Weglass-Probe.** Der Nachrechner rechnet jede Kante einmal weg. Wird der Knoten schlechter, ist sie nötig; bleibt er gleich, ist sie entbehrlich; wird er besser, schadet sie.
+5. **Abschalten.** Eine Kante wird zuerst abgeschaltet (`aktiv: false`), nicht gelöscht. Verlauf und Rücknahme gelten wie für jede Änderung.
+Dazu die Sensor-Gesundheit je Quelle (verfügbar, Alter, Widerspruch). Ohne Prüfpunkte gibt es kein Urteil: Ein Knoten ohne sicheren Moment lässt sich nicht verbessern, deshalb warnt der KI-Dialog davor.
+
+## KI-Dialog und Datenschutz (ab 0.7)
+- Der Dialog beginnt ein Netz: Ziel in eigenen Worten, die KI fragt nach oder liefert einen Entwurf. Sie bekommt dafür eine feste Anleitung (Bausteine, Regeln für die Wahl der Messpunkte), den Sensorkatalog, auf Wunsch das bestehende Netz und einen Datenauszug (Prüfpunkte, Kennzahlen, Gesundheit, Bewertung, Kandidaten).
+- **Die KI sieht nur technische Schlüssel.** Erlaubt ist nur, was als harmlos bekannt ist; alles andere wird umgeschlüsselt. Kein Name, keine Kennung, kein Datum. Die Zuordnung bleibt in Home Assistant.
+- Die Antwort wird zurückgeschlüsselt, geprüft (Format, Kreise, Doppelzählung, erfundene Quellen, fehlender sicherer Moment) und als Entwurf gezeigt. Gespeichert wird erst auf Knopfdruck, danach gilt der normale Verbesserungsprozess.
+
 ## Ortsfragen: Rechnung
 - Harte Weg-Bedingung trifft zu → „weg“. Sonst Punkte je Raum: belegt/frei, Hinweise, Gedächtnis, Nachbar, Ausschluss.
 - Gewogene Weg-Hinweise: „weg“ tritt wie ein Raum an (`weg_grundwert` + Punkte).

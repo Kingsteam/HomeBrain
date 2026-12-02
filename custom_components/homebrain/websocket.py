@@ -13,7 +13,7 @@ import voluptuous as vol
 
 from . import aenderungen as ae
 from .const import DOMAIN, MAX_VERLAUF
-from .katalog import anonymisiere, baue_katalog
+from .katalog import Quelle, anonymisiere, baue_katalog
 from .nachrechner import Meldung, kennzahlen, lerne_gewohnheiten, spiele, vergleiche
 from .regelwerk import Regelwerk
 from .schema import regelwerk_schema
@@ -47,6 +47,10 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
         ws_melden,
         ws_nachrechnen,
     ):
+        websocket_api.async_register_command(hass, handler)
+    from .websocket_ki import BEFEHLE
+
+    for handler in BEFEHLE:
         websocket_api.async_register_command(hass, handler)
 
 
@@ -327,22 +331,12 @@ def ws_schema(hass: HomeAssistant, connection: websocket_api.ActiveConnection, m
     connection.send_result(msg["id"], regelwerk_schema())
 
 
-@websocket_api.websocket_command(
-    {vol.Required("type"): f"{DOMAIN}/katalog", vol.Optional("anonym", default=False): bool}
-)
-@callback
-def ws_katalog(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
-    """Sensorkatalog: alle Quellen, die ein Regelwerk nutzen kann.
-
-    Mit `anonym`: Platzhalter statt Kennungen und Namen (für die KI); die
-    Zuordnung bleibt nur im Speicher von Home Assistant.
-    """
+def katalog_von(hass: HomeAssistant, im_regelwerk: set[str]) -> list[Quelle]:
+    """Alle lesbaren Quellen von Home Assistant mit Bereich."""
     from homeassistant.helpers import area_registry as ar
     from homeassistant.helpers import device_registry as dr
     from homeassistant.helpers import entity_registry as er
 
-    if not (e := _eintrag(hass, connection, msg["id"])):
-        return
     ent_reg, dev_reg, area_reg = er.async_get(hass), dr.async_get(hass), ar.async_get(hass)
     eintraege: list[dict[str, Any]] = []
     for st in hass.states.async_all():
@@ -361,7 +355,22 @@ def ws_katalog(hass: HomeAssistant, connection: websocket_api.ActiveConnection, 
                 "attributes": dict(st.attributes),
             }
         )
-    katalog = baue_katalog(eintraege, e.runtime_data.kern.regelwerk.quellen())
+    return baue_katalog(eintraege, im_regelwerk)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/katalog", vol.Optional("anonym", default=False): bool}
+)
+@callback
+def ws_katalog(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Sensorkatalog: alle Quellen, die ein Regelwerk nutzen kann.
+
+    Mit `anonym`: Platzhalter statt Kennungen und Namen (für die KI); die
+    Zuordnung bleibt nur im Speicher von Home Assistant.
+    """
+    if not (e := _eintrag(hass, connection, msg["id"])):
+        return
+    katalog = katalog_von(hass, e.runtime_data.kern.regelwerk.quellen())
     if not msg["anonym"]:
         connection.send_result(msg["id"], {"quellen": [q.to_dict() for q in katalog]})
         return

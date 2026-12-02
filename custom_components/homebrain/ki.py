@@ -1,0 +1,193 @@
+"""KI-Dialog: mit einer KI ein Netz beginnen und verbessern.
+
+Ohne Home Assistant. Hier entsteht der Text, der an die KI geht, und hier wird
+ihre Antwort gelesen und in einen Entwurf des Regelwerks verwandelt. Die KI
+sieht nur umgeschlüsselte Daten (siehe anonym.py). Übernommen wird nichts von
+selbst: Der Entwurf geht wie jede Änderung durch Prüfung, Nachrechner und Verlauf.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+from . import aenderungen as ae
+from .anonym import Schluessel
+from .regelwerk import Regelwerk
+
+ANLEITUNG = """Du hilfst, ein Schlussnetz für ein Smart Home zu bauen. Das Netz beantwortet Fragen über
+das Haus (z. B. „Ist jemand in Raum r01?“) aus Sensoren. Es schaltet nichts.
+
+Alle Namen sind durch technische Schlüssel ersetzt: q001 = Sensor, r01 = Raum, f01 = Frage,
+o01 = Ortsfrage, z01 = Zustandsknoten, m01 = Merkmal, h01 = Kante, s01 = sonstiger Text.
+Verwende für Bestehendes genau diese Schlüssel. Frage nie nach echten Namen. Neue Kennungen
+erfindest du selbst (klein, a-z, 0-9, _), ohne Personennamen.
+
+Bausteine (Format siehe Schema):
+- merkmale: Zwischensignale. Arten: bedingung (mit nachwirkung_s), mindestens (k von n in
+  innerhalb_s), zaehler, folge (Muster: Schritte in Reihenfolge), uhrzeit.
+- fragen + hinweise: Ja/Nein-Knoten. Jede Kante hat punkte (Quelle trifft zu) und punkte_nein
+  (trifft nicht zu), jeweils -10 bis 10. 0 Punkte = 50 %, +3 = 95 %. Quelle ist ein Sensor,
+  „merkmal.<id>“ oder „schluss.<id>“.
+- Zahlen-Vergleiche (zahl_ueber, zahl_unter) dürfen unscharf sein: „unschaerfe“ macht aus der
+  harten Grenze einen weichen Übergang (Grenze 20, Unschärfe 2: 18 zählt gar nicht, 20 halb,
+  22 voll). Nimm das bei Messwerten, die um die Grenze schwanken (Helligkeit, Temperatur,
+  Leistung, Signalstärke); als Unschärfe taugt etwa die übliche Schwankung des Sensors.
+- zustaende: Knoten mit mehreren Werten, erlaubten wege, tore (Weg nur offen, wenn Bedingung
+  zutrifft), beobachtungen (trifft/sonst als Wahrscheinlichkeit), ursachen (verborgene
+  Erklärung, warum ein Sensor täuscht).
+- anker: sichere Momente. Ein Ereignis, bei dem die Wahrheit eines Knotens feststeht.
+- gewohnheiten: 24 Wahrscheinlichkeiten je Stunde.
+
+So wählst du Messpunkte:
+1. Jeder Knoten braucht mindestens zwei unabhängige Quellen, die verschiedene Dinge messen.
+2. Zwei Kanten, die auf demselben Sensor beruhen, bekommen dieselbe „gruppe“.
+3. Zu jedem Knoten gehört mindestens ein anker, sonst lässt sich nichts messen. Findest du im
+   Katalog keinen, sage das unter „messpunkte_fehlen“ und schlage vor, was fehlt.
+4. Setze punkte vorsichtig (1 bis 3). Feiner wird später mit dem Nachrechner eingestellt.
+5. Sensoren, die oft ausfallen oder oft widersprechen (siehe Datenauszug), ersetzen oder
+   schwächer gewichten. Kanten mit Urteil „schadet“ oder „stumm“ entfernen oder umbauen.
+6. Kandidaten aus dem Datenauszug nur vorschlagen, wenn sie auch fachlich Sinn ergeben.
+7. Keine Kreise. Lieber wenige klare Knoten als viele.
+
+Antworte NUR mit einem JSON-Objekt:
+{"rueckfrage": "eine Frage an den Bewohner oder null",
+ "erklaerung": "kurz und einfach: was du vorschlägst und warum",
+ "hinzufuegen": {"merkmale": [], "fragen": [], "hinweise": [], "zustaende": [], "anker": [],
+                 "gewohnheiten": [], "ortsfragen": [], "orthinweise": []},
+ "aendern": [{"art": "hinweis", "id": "…", "felder": {}}],
+ "entfernen": [{"art": "hinweis", "id": "…"}],
+ "messpunkte_fehlen": ["welcher Sensor fehlt und wofür"]}
+Ist noch etwas unklar, stelle eine rueckfrage und lasse die Listen leer."""
+
+_LISTEN = {v: k for k, v in ae.ARTEN.items()}  # Liste im Regelwerk → Art
+# Reihenfolge beim Hinzufügen: erst, worauf andere zeigen
+_REIHENFOLGE = (
+    "raeume", "merkmale", "fragen", "ortsfragen", "zustaende", "hinweise", "orthinweise", "anker",
+    "gewohnheiten",
+)  # fmt: skip
+
+
+def baue_anfrage(
+    ziel: str,
+    dialog: list[dict[str, str]],
+    katalog: list[dict[str, Any]],
+    schema: dict[str, Any],
+    netz: dict[str, Any] | None = None,
+    auszug: dict[str, Any] | None = None,
+) -> str:
+    """Der ganze Text für die KI. Alle Teile sind schon umgeschlüsselt."""
+
+    def knapp(x: Any) -> str:
+        return json.dumps(x, ensure_ascii=False, separators=(",", ":"))
+
+    teile = [ANLEITUNG, "## Ziel des Bewohners\n" + ziel.strip()]
+    if dialog:
+        zeilen = [
+            f"{'Bewohner' if d.get('rolle') == 'nutzer' else 'Du'}: {d.get('text', '').strip()}"
+            for d in dialog
+        ]
+        teile.append("## Bisheriges Gespräch\n" + "\n".join(zeilen))
+    teile.append("## Sensorkatalog\n" + knapp(katalog))
+    if netz is not None:
+        teile.append("## Bestehendes Netz\n" + knapp(netz))
+    if auszug is not None:
+        teile.append(
+            "## Datenauszug (Prüfpunkte ohne Datum, Kennzahlen, Sensor-Gesundheit, Bewertung der Kanten, "
+            "Kandidaten)\n" + knapp(auszug)
+        )
+    teile.append("## Schema des Regelwerks\n" + knapp(schema))
+    return "\n\n".join(teile)
+
+
+def lies_antwort(text: str) -> dict[str, Any]:
+    """Das JSON-Objekt aus der Antwort der KI holen (auch wenn Text oder ``` darum steht)."""
+    text = text.strip()
+    if (m := re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)) is not None:
+        text = m.group(1)
+    else:
+        a, b = text.find("{"), text.rfind("}")
+        if a < 0 or b <= a:
+            raise ValueError("Die Antwort enthält kein JSON-Objekt")
+        text = text[a : b + 1]
+    daten = json.loads(text)
+    if not isinstance(daten, dict):
+        raise ValueError("Die Antwort ist kein JSON-Objekt")
+    return daten
+
+
+def baue_entwurf(
+    regelwerk: dict[str, Any], antwort: dict[str, Any], schluessel: Schluessel
+) -> dict[str, Any]:
+    """Antwort der KI entschlüsseln und auf eine Kopie des Regelwerks anwenden.
+
+    Gibt zurück: rueckfrage, erklaerung, entwurf (Regelwerk), aenderungen (Liste in Klartext),
+    fehler (was nicht ging), warnungen, messpunkte_fehlen. Gespeichert wird hier nichts.
+    """
+    fehler: list[str] = [
+        f"Die KI nennt eine Quelle, die es nicht gibt: {q}" for q in schluessel.unbekannte_quellen(antwort)
+    ]
+    klar = schluessel.zurueck(antwort)
+    entwurf = regelwerk
+    aenderungen: list[dict[str, Any]] = []
+
+    def versuche(aktion: str, art: str, kennung: str, tun: Any, *args: Any) -> None:
+        nonlocal entwurf
+        try:
+            entwurf = tun(entwurf, art, *args)[0]
+            aenderungen.append({"aktion": aktion, "art": art, "id": kennung})
+        except (ae.AenderungFehler, KeyError, TypeError, ValueError) as err:
+            fehler.append(f"{aktion} {art} {kennung!r}: {err}")
+
+    neu = klar.get("hinzufuegen") or {}
+    for liste in _REIHENFOLGE:
+        for e in neu.get(liste) or []:
+            if not isinstance(e, dict) or "id" not in e:
+                fehler.append(f"hinzufügen {liste}: Eintrag ohne Kennung")
+                continue
+            if liste in ("hinweise", "orthinweise", "merkmale", "gewohnheiten"):
+                e = {**e, "herkunft": "KI"}
+            versuche("hinzufuegen", _LISTEN[liste], str(e["id"]), ae.hinzufuegen, e)
+    for a in klar.get("aendern") or []:
+        kennung = str(a.get("id", ""))
+        versuche("aendern", str(a.get("art", "")), kennung, ae.aendern, kennung, a.get("felder") or {})
+    for a in klar.get("entfernen") or []:
+        kennung = str(a.get("id", ""))
+        versuche("entfernen", str(a.get("art", "")), kennung, ae.entfernen, kennung)
+    warnungen: list[str] = []
+    if aenderungen:
+        try:
+            rw = Regelwerk.from_dict(entwurf)
+            pruefung = rw.validate()
+            fehler.extend(pruefung)
+            if not pruefung:
+                warnungen = rw.warnungen()
+                ohne_anker = [
+                    k
+                    for k in _neue_knoten(aenderungen)
+                    if not any(a.knoten == k and a.aktiv for a in rw.anker)
+                ]
+                warnungen.extend(
+                    f"Knoten {k!r} hat keinen sicheren Moment: Er lässt sich nicht messen" for k in ohne_anker
+                )
+        except (KeyError, TypeError, ValueError) as err:
+            fehler.append(f"Entwurf unlesbar: {err}")
+    rueck = klar.get("rueckfrage")
+    return {
+        "rueckfrage": rueck if isinstance(rueck, str) and rueck.strip() else None,
+        "erklaerung": str(klar.get("erklaerung") or ""),
+        "entwurf": entwurf if aenderungen else None,
+        "aenderungen": aenderungen,
+        "fehler": fehler,
+        "warnungen": warnungen,
+        "messpunkte_fehlen": [str(x) for x in klar.get("messpunkte_fehlen") or []],
+    }
+
+
+def _neue_knoten(aenderungen: list[dict[str, Any]]) -> list[str]:
+    return [
+        a["id"]
+        for a in aenderungen
+        if a["aktion"] == "hinzufuegen" and a["art"] in ("frage", "ortsfrage", "zustand")
+    ]

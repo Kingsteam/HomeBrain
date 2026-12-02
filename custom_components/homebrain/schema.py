@@ -69,6 +69,12 @@ def _bedingung() -> dict[str, Any]:
                 minimum=0,
                 maximum=SEIT_MINDESTENS_MAX_S,
             ),
+            "unschaerfe": _txt(
+                "nur zahl_ueber / zahl_unter: weicher Übergang um den Grenzwert. Bei Grenze 20 und "
+                "Unschärfe 2 zählt 18 gar nicht, 20 halb, 22 voll (0 = harter Vergleich)",
+                type="number",
+                minimum=0,
+            ),
         },
     }
 

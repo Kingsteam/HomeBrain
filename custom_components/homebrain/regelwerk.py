@@ -125,6 +125,8 @@ class Bedingung:
     attribut: str | None = None
     # Hat die Quelle so lange nichts gemeldet, zählt sie als „weiß nicht“ (0 = nie)
     veraltet_nach_s: float = 0.0
+    # Unscharfer Zahlen-Vergleich: so weit um den Grenzwert geht „nein“ weich in „ja“ über (0 = hart)
+    unschaerfe: float = 0.0
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Bedingung:
@@ -134,6 +136,7 @@ class Bedingung:
             seit_mindestens_s=float(data.get("seit_mindestens_s", 0.0)),
             attribut=str(data["attribut"]) if data.get("attribut") else None,
             veraltet_nach_s=float(data.get("veraltet_nach_s", 0.0)),
+            unschaerfe=float(data.get("unschaerfe", 0.0)),
         )
 
 
@@ -798,6 +801,7 @@ class Regelwerk:
                     fehler.append(f"Hinweis {h.id!r}: Wert muss eine Zahl sein")
             if not 0 <= h.bedingung.seit_mindestens_s <= SEIT_MINDESTENS_MAX_S:
                 fehler.append(f"Hinweis {h.id!r}: seit_mindestens_s außerhalb 0-{SEIT_MINDESTENS_MAX_S}")
+            fehler += _pruefe_unschaerfe(f"Hinweis {h.id!r}", h.bedingung)
             if not PUNKTE_MIN <= h.punkte <= PUNKTE_MAX:
                 fehler.append(f"Hinweis {h.id!r}: punkte außerhalb {PUNKTE_MIN}-{PUNKTE_MAX}")
         for h in self.hinweise:
@@ -1096,4 +1100,13 @@ def _pruefe_bedingt(wo: str, b: Bedingt) -> list[str]:
             fehler.append(f"{wo}: Wert muss eine Zahl sein")
     if not 0 <= b.bedingung.seit_mindestens_s <= SEIT_MINDESTENS_MAX_S:
         fehler.append(f"{wo}: seit_mindestens_s außerhalb 0-{SEIT_MINDESTENS_MAX_S}")
+    fehler += _pruefe_unschaerfe(wo, b.bedingung)
     return fehler
+
+
+def _pruefe_unschaerfe(wo: str, b: Bedingung) -> list[str]:
+    if b.unschaerfe < 0:
+        return [f"{wo}: unschaerfe darf nicht negativ sein"]
+    if b.unschaerfe > 0 and b.art not in ("zahl_ueber", "zahl_unter"):
+        return [f"{wo}: unschaerfe gibt es nur bei zahl_ueber und zahl_unter"]
+    return []

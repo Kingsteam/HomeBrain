@@ -35,12 +35,30 @@ from .regelwerk import Bedingt, Bedingung, Frage, Gewohnheit, Hinweis, Ortsfrage
 from .zustand import ZustandFilter
 
 
+def weich(zahl: float, grenze: float, unschaerfe: float, ueber: bool) -> float:
+    """Unscharfer Vergleich: wie sehr liegt die Zahl über (oder unter) der Grenze? 0-1.
+
+    Ohne Unschärfe hart (0 oder 1). Mit Unschärfe u steigt der Grad von
+    grenze - u (0) über die Grenze (0,5) bis grenze + u (1) gleichmäßig an.
+    """
+    if unschaerfe <= 0:
+        return float(zahl > grenze if ueber else zahl < grenze)
+    grad = min(max((zahl - (grenze - unschaerfe)) / (2 * unschaerfe), 0.0), 1.0)
+    return grad if ueber else 1.0 - grad
+
+
 def pruefe_bedingung(bedingung: Bedingung, state: Any, jetzt: datetime) -> tuple[bool | None, float | None]:
-    """Trifft die Bedingung zu?
+    """Trifft die Bedingung zu? (Ja/Nein; bei unscharfen Vergleichen: eher ja)
 
     Gibt (Ergebnis, Sekunden bis zur nächsten Prüfung) zurück. Ergebnis None
     heißt „weiß nicht“ (Quelle fehlt oder ist nicht verfügbar).
     """
+    grad, warten = grad_bedingung(bedingung, state, jetzt)
+    return (None if grad is None else grad >= 0.5), warten
+
+
+def grad_bedingung(bedingung: Bedingung, state: Any, jetzt: datetime) -> tuple[float | None, float | None]:
+    """Wie sehr trifft die Bedingung zu (0-1)? Nur unscharfe Zahlen-Vergleiche liefern Zwischenwerte."""
     if state is None or str(state.state).lower() in UNBEKANNT:
         return None, None
     frist: float | None = None
@@ -55,7 +73,7 @@ def pruefe_bedingung(bedingung: Bedingung, state: Any, jetzt: datetime) -> tuple
     return trifft, warten
 
 
-def _pruefe(bedingung: Bedingung, state: Any, jetzt: datetime) -> tuple[bool | None, float | None]:
+def _pruefe(bedingung: Bedingung, state: Any, jetzt: datetime) -> tuple[float | None, float | None]:
     if bedingung.attribut:
         wert = state.attributes.get(bedingung.attribut)
         if wert is None or str(wert).lower() in UNBEKANNT:
@@ -67,29 +85,30 @@ def _pruefe(bedingung: Bedingung, state: Any, jetzt: datetime) -> tuple[bool | N
         geaendert = state.last_changed
     art = bedingung.art
     if art == "zustand_ist":
-        trifft = str(wert) == str(bedingung.wert)
+        grad = float(str(wert) == str(bedingung.wert))
     elif art == "zustand_nicht":
-        trifft = str(wert) != str(bedingung.wert)
+        grad = float(str(wert) != str(bedingung.wert))
     else:
         try:
             zahl = float(wert)
             grenze = float(bedingung.wert)
         except (TypeError, ValueError):
             return None, None
-        trifft = zahl > grenze if art == "zahl_ueber" else zahl < grenze
-    if not trifft or bedingung.seit_mindestens_s <= 0:
-        return trifft, None
+        grad = weich(zahl, grenze, bedingung.unschaerfe, art == "zahl_ueber")
+    if grad < 0.5 or bedingung.seit_mindestens_s <= 0:
+        return grad, None
     seit = (jetzt - geaendert).total_seconds()
     if seit >= bedingung.seit_mindestens_s:
-        return True, None
-    return False, bedingung.seit_mindestens_s - seit
+        return grad, None
+    return 0.0, bedingung.seit_mindestens_s - seit
 
 
 def richtung(p: float | None, bedingung: Bedingung) -> float | None:
     """Wahrscheinlichkeit eines Ja/Nein-Knotens (Merkmal, Frage) durch die Bedingung lesen.
 
     zustand_ist on (oder ohne Wert) → p; off oder zustand_nicht on → 1 - p;
-    zahl_ueber/zahl_unter vergleichen die Wahrscheinlichkeit in Prozent (→ 0 oder 1).
+    zahl_ueber/zahl_unter vergleichen die Wahrscheinlichkeit in Prozent
+    (→ 0 oder 1, mit Unschärfe ein weicher Übergang).
     """
     if p is None:
         return None
@@ -98,8 +117,7 @@ def richtung(p: float | None, bedingung: Bedingung) -> float | None:
             grenze = float(bedingung.wert)
         except (TypeError, ValueError):
             return None
-        prozent = p * 100
-        return float(prozent > grenze if bedingung.art == "zahl_ueber" else prozent < grenze)
+        return weich(p * 100, grenze, bedingung.unschaerfe, bedingung.art == "zahl_ueber")
     ja = str(bedingung.wert).lower() != "off"
     if bedingung.art == "zustand_nicht":
         ja = not ja
@@ -289,14 +307,13 @@ class Netz:
     def wert(self, quelle: str, bedingung: Bedingung, jetzt: datetime) -> tuple[float | None, float | None]:
         """Wie sicher eine Quelle zutrifft (0-1, None = weiß nicht) und wann neu zu prüfen ist.
 
-        Entitäten und Merkmale liefern 0 oder 1, Schlüsse (Fragen, Ortsfragen)
-        ihre Wahrscheinlichkeit. Verweise zeigen immer auf Knoten, die in dieser
-        Runde schon gerechnet sind (Reihenfolge aus Regelwerk.reihenfolge()).
+        Entitäten und Merkmale liefern 0 oder 1 (unscharfe Zahlen-Vergleiche auch
+        Zwischenwerte), Schlüsse (Fragen, Ortsfragen) ihre Wahrscheinlichkeit. Verweise zeigen
+        immer auf Knoten, die in dieser Runde schon gerechnet sind (Reihenfolge aus Regelwerk.reihenfolge()).
         """
         art, ziel = verweis(quelle)
         if art == "entitaet":
-            trifft, warten = pruefe_bedingung(bedingung, self.lese(quelle), jetzt)
-            return (None if trifft is None else float(trifft)), warten
+            return grad_bedingung(bedingung, self.lese(quelle), jetzt)
         if art == "merkmal":
             m = self.merkmale.get(ziel)
             p = None if m is None or m.wert is None else float(m.wert)

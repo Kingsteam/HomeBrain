@@ -2,6 +2,22 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.7.0] - 2026-12-02
+### Neu: Panel, KI-Dialog, Messpunkte bewerten
+- **Panel „HomeBrain“** in der Seitenleiste (nur für Verwalter): Antworten mit „Warum?“ und „Stimmt nicht“, Netz als Graph mit Reglern für die Kantengewichte, Messen (Nachrechner, Prüfpunkte), Messpunkte, Neues Netz (KI), Verlauf. Eine JavaScript-Datei ohne Build.
+- **KI-Dialog für neue Netze:** Der Bewohner beschreibt, was HomeBrain wissen soll. Die KI fragt nach oder liefert einen Entwurf (Merkmale, Knoten, Kanten, sichere Momente). Der Entwurf wird geprüft, lässt sich nachrechnen und wird erst auf Knopfdruck übernommen; danach läuft er im normalen Verbesserungsprozess. Befehle `homebrain/ki/anfrage` (zeigt genau den Text, der hinausginge), `homebrain/ki/senden` (über den KI-Dienst „AI Task“ von Home Assistant), `homebrain/ki/antwort` (Antwort von Hand einfügen).
+- **Umschlüsselung für die KI** (`anonym.py`): Die KI bekommt nur technische Schlüssel (q001 Quelle, r01 Raum, f01 Frage, s01 sonstiger Text). Namen, Beschreibungen und Gründe gehen nie hinaus. Grundsatz: Nur was ausdrücklich als harmlos bekannt ist (Feldnamen, Zahlen, Uhrzeiten, feste Zustandswörter), bleibt lesbar; jeder andere Text wird zum Schlüssel. Der Datenauszug enthält kein Datum, nur Stunde, Werktag/Wochenende und Abstand. Im Freitext des Bewohners werden bekannte Namen von Personen, Räumen, Geräten und Knoten ersetzt. Die Zuordnung bleibt im Speicher von Home Assistant.
+- **Messpunkte bewerten** (`homebrain/bewertung`): je Kante, wie oft sie an den Prüfpunkten für die Wahrheit sprach, dagegen oder gar nicht (Urteil trägt, schadet, stumm, selten, unsicher). Mit `ablation` rechnet der Nachrechner jede Kante einmal weg (nötig, entbehrlich, schadet). Mit `kandidaten` sucht er noch nicht genutzte Quellen, deren Zustand an den Prüfpunkten gut zur Wahrheit passt, mit Vorschlag für das Gewicht.
+- `homebrain/netz`: Regelwerk, alle Antworten, Merkmale, Quellen und Warnungen in einem Aufruf.
+- **Unscharfe Vergleiche** (`bedingung.unschaerfe`, nur `zahl_ueber`/`zahl_unter`): Statt der harten Grenze ein weicher Übergang. Bei Grenze 20 und Unschärfe 2 zählt 18 gar nicht, 20 halb, 22 voll; die Kante trägt entsprechend anteilig bei (wie bisher schon bei Schlüssen). Gilt auch für Schwellen auf die Wahrscheinlichkeit eines anderen Knotens. 0 = harter Vergleich wie bisher. Merkmale, Tore und sichere Momente bleiben Ja/Nein (ab „halb“ gilt Ja). Im Panel als Feld an der Kante.
+- KI-Dialog: Legende „welcher Schlüssel ist welcher Sensor“ im Panel. Sie bleibt im Haus und geht nicht an die KI.
+### Geändert
+- Der anonyme Katalog (`homebrain/katalog` mit `anonym`) nennt auch den Bereich nur noch als Schlüssel.
+- Abhängigkeiten `frontend`, `http`, `panel_custom`.
+### Hinweis
+- Was der Bewohner im KI-Dialog selbst schreibt, geht bis auf die ersetzten Namen so hinaus. Das Panel zeigt den Text vor dem Senden.
+- Kandidaten sind Vorschläge zum Prüfen: Bei wenigen Prüfpunkten kann ein Zusammenhang Zufall sein.
+
 ## [0.6.0] - 2026-12-02
 ### Neu: Schlussnetz ganz (Muster, Zustände, Messen)
 - **Muster** (Merkmal-Art `folge`): die `teile[]` treten der Reihe nach ein, jeder Schritt höchstens `innerhalb_s` nach dem vorigen. `ohne[]` bricht ab, `streng` verlangt, dass jeder Schritt neu wahr wird. Ein erkannter Ablauf wirkt `nachwirkung_s` nach (Vorgabe 60 s).

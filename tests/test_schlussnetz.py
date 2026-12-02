@@ -10,6 +10,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
+
 from custom_components.homebrain import websocket as ws
 from custom_components.homebrain.nachrechner import (
     Meldung,
@@ -20,7 +22,7 @@ from custom_components.homebrain.nachrechner import (
     vergleiche,
 )
 from custom_components.homebrain.netz import MerkmalStand
-from custom_components.homebrain.rechner import Netz
+from custom_components.homebrain.rechner import Netz, richtung, weich
 from custom_components.homebrain.regelwerk import Bedingt, Bedingung, Frage, Merkmal, Regelwerk
 
 from .conftest import beispiel_regelwerk
@@ -683,3 +685,66 @@ async def test_aenderungen_kennen_die_neuen_arten(hass, setup, hass_ws_client):
         {"type": "homebrain/hinzufuegen", "art": "gewohnheit", "eintrag": gewohnheit}
     )
     assert (await client.receive_json())["success"]
+
+
+# --- unscharfe Vergleiche -------------------------------------------------------
+
+
+def _hell_regelwerk(unschaerfe: float) -> dict[str, Any]:
+    rw = beispiel_regelwerk()
+    rw["hinweise"].append(
+        {
+            "id": "hell",
+            "frage": "mensch_raum_a",
+            "name": "Licht hell",
+            "quelle": "sensor.helligkeit_a",
+            "bedingung": {"art": "zahl_ueber", "wert": 20, "unschaerfe": unschaerfe},
+            "punkte": 4,
+            "punkte_nein": -4,
+        }
+    )
+    return rw
+
+
+def _punkte_bei(rw: dict[str, Any], helligkeit: str) -> float:
+    welt = Welt()
+    welt.setze("binary_sensor.radar_a", "off", s(0))
+    welt.setze("sensor.helligkeit_a", helligkeit, s(0))
+    return baue(rw, welt, s(0)).stand["mensch_raum_a"].ergebnis.punkte
+
+
+def test_weich_ist_eine_rampe_um_die_grenze():
+    assert weich(17.9, 20, 2, True) == 0.0
+    assert weich(19, 20, 2, True) == pytest.approx(0.25)
+    assert weich(20, 20, 2, True) == pytest.approx(0.5)
+    assert weich(22, 20, 2, True) == 1.0
+    assert weich(19, 20, 2, False) == pytest.approx(0.75)  # „unter“ ist das Spiegelbild
+    assert weich(20.1, 20, 0, True) == 1.0 and weich(19.9, 20, 0, True) == 0.0  # ohne Unschärfe hart
+
+
+def test_unscharfer_vergleich_zaehlt_anteilig():
+    rw = _hell_regelwerk(2)
+    mitte = _punkte_bei(rw, "20")  # genau auf der Grenze: sagt nichts
+    assert _punkte_bei(rw, "22") - mitte == pytest.approx(4)
+    assert _punkte_bei(rw, "21") - mitte == pytest.approx(2)
+    assert _punkte_bei(rw, "19") - mitte == pytest.approx(-2)
+    assert _punkte_bei(rw, "10") - mitte == pytest.approx(-4)
+
+
+def test_ohne_unschaerfe_bleibt_der_vergleich_hart():
+    rw = _hell_regelwerk(0)
+    assert _punkte_bei(rw, "20.1") - _punkte_bei(rw, "19.9") == pytest.approx(8)
+
+
+def test_unscharf_gilt_auch_fuer_schwellen_auf_schluesse():
+    assert richtung(0.7, Bedingung("zahl_ueber", 70, unschaerfe=10)) == pytest.approx(0.5)
+    assert richtung(0.75, Bedingung("zahl_ueber", 70, unschaerfe=10)) == pytest.approx(0.75)
+    assert richtung(0.75, Bedingung("zahl_ueber", 70)) == 1.0
+
+
+def test_unschaerfe_validierung():
+    rw = _hell_regelwerk(2)
+    rw["hinweise"][-1]["bedingung"]["unschaerfe"] = -1
+    assert any("unschaerfe" in f for f in Regelwerk.from_dict(rw).validate())
+    rw["hinweise"][-1]["bedingung"] = {"art": "zustand_ist", "wert": "on", "unschaerfe": 2}
+    assert any("unschaerfe" in f for f in Regelwerk.from_dict(rw).validate())

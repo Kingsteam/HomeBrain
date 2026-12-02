@@ -106,15 +106,17 @@ def anonymisiere(katalog: list[Quelle]) -> tuple[list[dict[str, Any]], dict[str,
     """
     aus: list[dict[str, Any]] = []
     zuordnung: dict[str, str] = {}
+    bereiche: dict[str, str] = {}  # auch der Bereich kann einen Namen tragen („Zimmer von …“)
     for i, q in enumerate(katalog, start=1):
         platz = f"q{i:03d}"
         zuordnung[platz] = q.entity_id
-        beschreibung = " ".join(x for x in (q.domaene, q.geraeteklasse or "", q.bereich or "") if x)
+        bereich = bereiche.setdefault(q.bereich, f"r{len(bereiche) + 1:02d}") if q.bereich else None
+        beschreibung = " ".join(x for x in (q.domaene, q.geraeteklasse or "", bereich or "") if x)
         aus.append(
             {
                 "quelle": platz,
                 "art": beschreibung,
-                "bereich": q.bereich,
+                "bereich": bereich,
                 "domaene": q.domaene,
                 "geraeteklasse": q.geraeteklasse,
                 "einheit": q.einheit,
