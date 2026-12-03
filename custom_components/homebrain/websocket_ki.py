@@ -37,6 +37,13 @@ KI_STAND = f"{DOMAIN}_ki"  # letzter Schlüsselsatz und Grundlage des Entwurfs, 
 MAX_VORSCHLAEGE = 20
 _LOGGER = logging.getLogger(__name__)
 MAX_FEHLER_AN_KI = 12
+# So oft bessert die KI einen Vorschlag mit Fehlern selbst nach, bevor der Bewohner ihn sieht.
+SELBSTKORREKTUR_RUNDEN = 2
+KORREKTUR_AUFTRAG = (
+    "Dein Vorschlag ist angenommen, bis auf die Fehler unten. Behebe genau diese Fehler, jeden einzeln, "
+    "und lass alles andere, wie es ist. Lässt sich ein Teil nicht retten, entferne ihn "
+    "und sage es in der erklaerung."
+)
 NACHFASSEN = (
     "Antworte jetzt NUR mit dem JSON-Objekt, ohne Text davor oder danach, und viel kürzer: höchstens "
     "fünf Bausteine, keine Felder mit Vorgabewert. Den Rest schlägst du in der nächsten Runde vor."
@@ -289,7 +296,9 @@ async def _anfrage(hass: HomeAssistant, e: Any, msg: dict) -> dict[str, Any]:
     if msg["mit_netz"] or basis is not None or fokus:
         netz = regelwerk_anonym(s, daten, orte, woerter, knapp=True)
     # Fehler im Entwurf der vorigen Runde: Die KI bekommt sie genau, zusammen mit dem Entwurf.
-    entwurf_fehler = fehler_anonym(s, rw.validate()[:MAX_FEHLER_AN_KI]) if basis is not None else None
+    # Bei der Selbstkorrektur kommen auch Fehler mit, die beim Einbauen auftraten (nicht nur die Prüfung).
+    roh_fehler = msg.get("_fehler") or rw.validate()
+    entwurf_fehler = fehler_anonym(s, roh_fehler[:MAX_FEHLER_AN_KI]) if basis is not None else None
     auszug = None
     if msg["mit_daten"]:
         roh = await async_auswertung(hass, e, msg["tage"], False, True)
@@ -499,6 +508,7 @@ async def ws_ki_senden(hass: HomeAssistant, connection: websocket_api.ActiveConn
                 ergebnis = _entwurf(hass, e, await _frage_ki(hass, rt, wahl, nach))
             except AntwortFehler as err2:
                 raise AntwortFehler(f"{err2} {RAT_BEI_UNLESBAR}") from err2
+        ergebnis = await _selbst_korrigieren(hass, e, rt, wahl, msg, ergebnis)
     except DienstFehler as err:
         connection.send_error(msg["id"], "ki_fehler", str(err))
         return
@@ -506,6 +516,46 @@ async def ws_ki_senden(hass: HomeAssistant, connection: websocket_api.ActiveConn
         connection.send_error(msg["id"], "ungueltig", str(err))
         return
     connection.send_result(msg["id"], ergebnis | {"zeichen": len(text), "dienst": wahl})
+
+
+async def _selbst_korrigieren(
+    hass: HomeAssistant, e: Any, rt: Any, wahl: str, msg: dict, ergebnis: dict[str, Any]
+) -> dict[str, Any]:
+    """Hat ein Vorschlag Fehler, bekommt die KI ihn mit genau diesen Fehlern zurück, bis zu
+    SELBSTKORREKTUR_RUNDEN Mal. Der Bewohner sieht danach einen Entwurf, der möglichst ohne Fehler ist,
+    mit allen Änderungen und der ersten Erklärung. Fragt die KI zurück, wird nicht nachgebessert."""
+    runden = 0
+    while ergebnis["fehler"] and not ergebnis["rueckfrage"] and runden < SELBSTKORREKTUR_RUNDEN:
+        basis = ergebnis["entwurf"] or msg.get("basis")
+        if basis is None:
+            break
+        nach = {
+            **msg,
+            "basis": basis,
+            "_fehler": ergebnis["fehler"],
+            "dialog": [
+                *msg.get("dialog", []),
+                {"rolle": "ki", "text": ergebnis["erklaerung"] or "Vorschlag"},
+                {"rolle": "nutzer", "text": KORREKTUR_AUFTRAG},
+            ],
+        }
+        text = (await _anfrage(hass, e, nach))["text"]
+        try:
+            neu = _entwurf(hass, e, await _frage_ki(hass, rt, wahl, text))
+        except AntwortFehler:
+            break
+        runden += 1
+        if not neu["aenderungen"] and len(neu["fehler"]) >= len(ergebnis["fehler"]):
+            break  # nichts gewonnen: den besseren Stand behalten
+        je = {(a["art"], a["id"]): a for a in [*ergebnis["aenderungen"], *neu["aenderungen"]]}
+        neu["aenderungen"] = list(je.values())
+        neu["entwurf"] = neu["entwurf"] or basis
+        neu["erklaerung"] = ergebnis["erklaerung"] or neu["erklaerung"]
+        neu["messpunkte_fehlen"] = ergebnis["messpunkte_fehlen"] or neu["messpunkte_fehlen"]
+        if not neu["aenderungen"] or neu["entwurf"] is None:
+            break
+        ergebnis = neu
+    return ergebnis | {"nachgebessert": runden}
 
 
 # --- KI-Dienste -----------------------------------------------------------------

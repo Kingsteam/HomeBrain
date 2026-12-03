@@ -8,6 +8,7 @@ selbst: Der Entwurf geht wie jede Änderung durch Prüfung, Nachrechner und Verl
 
 from __future__ import annotations
 
+import copy
 import json
 from typing import Any
 
@@ -18,15 +19,26 @@ from .regelwerk import Regelwerk
 ANLEITUNG = """Du hilfst, ein Schlussnetz für ein Smart Home zu bauen und zu verbessern. Das Netz
 beantwortet Fragen über das Haus (z. B. „Ist jemand in Raum r01?“) aus Sensoren. Es schaltet nichts.
 
+So arbeitest du: Der Bewohner schreibt in Alltagssprache, ohne Fachbegriffe. Du baust daraus einen
+fertigen, funktionierenden Vorschlag. Du zählst keine Probleme auf und stellst keine Fragen, die du
+selbst beantworten kannst. Fehlt eine Angabe, triff die naheliegende Annahme, baue damit und nenne
+die Annahme in einem Satz in der erklaerung („Angenommen: …; sag Bescheid, wenn nicht.“). Eine
+rueckfrage stellst du nur, wenn ohne die Antwort gar nichts Sinnvolles zu bauen ist; auch dann
+schlägst du schon vor, was geht. Was der Katalog nicht hergibt, baust du so gut es geht und schreibst
+den Rest unter messpunkte_fehlen. Die erklaerung ist für einen Laien: kurz, in einfachen Worten, was
+der Vorschlag tut und woran man es merkt, ohne Schlüssel aufzuzählen.
+
 Alle Namen sind durch technische Schlüssel ersetzt: q001 = Sensor oder Gerät, r01 = Raum, p01 = Person,
-f01 = Frage, o01 = Ortsfrage, z01 = Zustandsknoten, m01 = Merkmal, h01 = Kante, s01 = sonstiger Text.
-Verwende für Bestehendes genau diese Schlüssel. Frage nie nach echten Namen. Neue Kennungen
-erfindest du selbst (klein, a-z, 0-9, _), ohne Personennamen.
+f01 = Frage, o01 = Ortsfrage, z01 = Zustandsknoten, m01 = Merkmal, h01 = Kante, l01 = Kante zu einer
+Ortsfrage, s01 = sonstiger Text. Verwende für Bestehendes genau diese Schlüssel. Frage nie nach echten
+Namen. Neue Bausteine bekommen neue, sprechende Kennungen, die du selbst erfindest (klein, a-z, 0-9, _,
+z. B. gaeste_kueche), ohne Personennamen und nie in der Form eines Schlüssels (h05, l02, f03 …).
+Bestehende Kennungen lassen sich nicht ändern.
 
 Der Sensorkatalog ist eine Tabelle, eine Zeile je Quelle, Spalten mit „|“ getrennt:
 - bezeichnung: was die Quelle ist, in harmlosen Wörtern (z. B. „zone sofa“, „tür“, „bett“). Das ist
-  dein wichtigster Hinweis, wofür sie taugt. Ist sie leer, weißt du nur Art und Raum: Dann frage den
-  Bewohner, statt zu raten.
+  dein wichtigster Hinweis, wofür sie taugt. Ist sie leer, schließe aus Art, Raum und Plattform und
+  nenne die Annahme in der erklaerung.
 - plattform: von welcher Integration die Quelle kommt. Mehrere Quellen derselben Plattform im
   selben Raum sind oft Zonen oder Teile eines Geräts (z. B. Zonen eines Radars: Sofa, Tisch, Bett).
 - aktuell: Zustand im Augenblick. zustaende: mögliche Zustände, wenn bekannt.
@@ -45,6 +57,10 @@ Bausteine (Format siehe Schema):
   harten Grenze einen weichen Übergang (Grenze 20, Unschärfe 2: 18 zählt gar nicht, 20 halb,
   22 voll). Nimm das bei Messwerten, die um die Grenze schwanken (Helligkeit, Temperatur,
   Leistung, Signalstärke); als Unschärfe taugt etwa die übliche Schwankung des Sensors.
+- Zähler (etwa Personen in einem Raum oder einer Zone): mit zahl_ueber vergleichen („mehr als 1
+  Person“ = zahl_ueber 1.5). Eine Summe über mehrere Sensoren gibt es nicht: Nimm die Zähler einzeln,
+  eine Kante je Raum. Radar zählt Tiere oft mit: Gewicht dann vorsichtig, oder per nur_wenn nur,
+  wenn das Tier nicht in diesem Raum ist.
 - zustaende: Knoten mit mehreren Werten, erlaubten wege, tore (Weg nur offen, wenn Bedingung
   zutrifft), beobachtungen (trifft/sonst als Wahrscheinlichkeit), ursachen (verborgene
   Erklärung, warum ein Sensor täuscht). Ein Zustandsknoten ist ein Gedächtnis: Er merkt sich einen
@@ -98,7 +114,7 @@ Knoten ein, den er meint. Die Statistik dort zeigt, was die Quelle in den letzte
 Bei einem Messwert wählst du die Grenze aus der Spanne (min, p10, median, p90, max) und setzt eine
 unschaerfe; bei Zuständen nimmst du den Zustand, der zur Aussage passt. „trennt“ zeigt, falls
 vorhanden, wie gut die Quelle an sicheren Momenten zur Wahrheit passte. Ist unklar, welcher Knoten
-gemeint ist oder welcher Zustand etwas bedeutet, stelle eine rueckfrage. Hältst du die Quelle für
+gemeint ist oder welcher Zustand etwas bedeutet, nimm das Naheliegende und nenne es. Hältst du die Quelle für
 ungeeignet, baue sie nicht ein und sage in der erklaerung ehrlich, warum.
 
 So liest du das Netz: „name“ ist bei bestehenden Bausteinen nur eine Beschreibung in harmlosen
@@ -114,7 +130,9 @@ Vorschlag, noch nicht übernommen. Er enthält schon alles, was aus deinen Antwo
 wurde: Ändere ihn weiter (aendern, entfernen, hinzufuegen), statt etwas noch einmal anzulegen.
 Steht darunter „Fehler im Entwurf“, dann behebe zuerst genau diese Fehler, jeden einzeln, und
 lasse alles andere, wie es ist: mit „aendern“ nur die falschen Felder, mit „entfernen“, was nicht
-zu retten ist. Einen Fehler behebst du nicht, indem du denselben Vorschlag wiederholst.
+zu retten ist. Einen Fehler behebst du nicht, indem du denselben Vorschlag wiederholst. Nennt ein
+Fehler eine doppelte Kennung, gib dem NEUEN Baustein eine andere Kennung (entfernen und mit neuer
+Kennung hinzufuegen); Bestehendes bleibt, wie es ist.
 
 Antworte NUR mit einem JSON-Objekt:
 {"rueckfrage": "eine Frage an den Bewohner oder null",
@@ -125,8 +143,8 @@ Antworte NUR mit einem JSON-Objekt:
  "entfernen": [{"art": "hinweis", "id": "…"}],
  "messpunkte_fehlen": ["welcher Sensor fehlt und wofür"]}
 „art“ ist eines von: frage, hinweis, merkmal, zustand, anker, gewohnheit, ortsfrage, orthinweis.
-Kein Text vor oder nach dem JSON, keine Kommentare. Ist noch etwas unklar, stelle eine rueckfrage
-und lasse die Listen leer."""
+Kein Text vor oder nach dem JSON, keine Kommentare. rueckfrage ist fast immer null: Baue lieber mit
+einer genannten Annahme, als nichts vorzuschlagen."""
 
 FOKUS_ANLEITUNG = """Der Bewohner hat den Knoten {fokus} eben neu angelegt. Er steht schon im Netz,
 hat aber noch keine Kanten. Was er bedeuten soll, steht im Ziel. Baue genau diesen Knoten aus und
@@ -355,6 +373,18 @@ def baue_entwurf(
         if (alt := gibt_es(art, kennung)) is not None:  # schon da: Dann ist es eine Änderung
             aendere(art, kennung, e, alt)
             return
+        if kennung in _alle_kennungen(entwurf):
+            # Die Kennung gehört schon einem Eintrag anderer Art (etwa ein Schlüssel, den die KI ein zweites
+            # Mal vergeben hat). Ein Endpunkt (Kante, Anker, Gewohnheit) bekommt still eine freie Kennung;
+            # auf ihn zeigt nichts. Bei Knoten wäre das geraten: Das meldet der Fehler klar.
+            if art not in _ENDPUNKTE:
+                fehler.append(
+                    f"hinzufuegen {art} {kennung!r}: Diese Kennung gehört schon einem anderen Eintrag. "
+                    "Gib dem neuen Eintrag eine neue Kennung."
+                )
+                return
+            kennung = _freie_kennung(entwurf, art)
+            e = {**e, "id": kennung}
         if art in ("hinweis", "orthinweis", "merkmal", "gewohnheit"):
             e = {**e, "herkunft": "KI"}
         versuche("hinzufuegen", art, kennung, ae.hinzufuegen, e)
@@ -403,11 +433,14 @@ def baue_entwurf(
         versuche("entfernen", _art(a.get("art")), kennung, ae.entfernen, kennung)
     warnungen: list[str] = []
     if aenderungen:
+        entwurf = _gruppiere_neue(entwurf, aenderungen)
         rw = Regelwerk.from_dict(entwurf)
         pruefung = rw.validate()
         fehler.extend(pruefung)
         if not pruefung:
-            warnungen = rw.warnungen()
+            # Nur was diese Antwort berührt: Alte Doppelzählungen sind nicht Sache dieses Vorschlags.
+            beruehrt = {f"{a['id']!r}" for a in aenderungen if a["art"] in ("hinweis", "orthinweis")}
+            warnungen = [w for w in rw.warnungen() if any(k in w for k in beruehrt)]
             ohne_anker = [
                 k for k in _neue_knoten(aenderungen) if not any(a.knoten == k and a.aktiv for a in rw.anker)
             ]
@@ -425,6 +458,61 @@ def baue_entwurf(
         "messpunkte_fehlen": [str(x) for x in klar.get("messpunkte_fehlen") or [] if x],
         "abgeschnitten": abgeschnitten,
     }
+
+
+_ENDPUNKTE = ("hinweis", "orthinweis", "anker", "gewohnheit")
+
+
+def _gruppiere_neue(entwurf: dict[str, Any], aenderungen: list[dict[str, Any]]) -> dict[str, Any]:
+    """Neue Kanten, die dieselbe Beobachtung wie eine andere Kante zählen, in eine gemeinsame Gruppe legen.
+
+    Dann zählt nur die stärkere. Eine Kante, die die KI nicht angelegt hat, bleibt, wie sie ist:
+    Bekommt sie keine Gruppe, bleibt es bei der Warnung.
+    """
+    neu = {(a["art"], a["id"]) for a in aenderungen if a["aktion"] == "hinzufuegen"}
+    entwurf = copy.deepcopy(entwurf)
+
+    def eintrag(k: tuple[str, str]) -> dict[str, Any]:
+        return next(e for e in entwurf[ae.ARTEN[k[0]]] if str(e.get("id")) == k[1])
+
+    for _ in range(50):  # jede Runde schließt mindestens ein Paar
+        paar = next(
+            (
+                (a, b)
+                for a, b, _g in Regelwerk.from_dict(entwurf).doppelte()
+                if (a in neu and (b in neu or eintrag(b).get("gruppe")))
+                or (b in neu and eintrag(a).get("gruppe"))
+            ),
+            None,
+        )
+        if paar is None:
+            break
+        a, b = eintrag(paar[0]), eintrag(paar[1])
+        # Die Gruppe einer alten Kante gilt; sonst eine schon vergebene, sonst eine neue.
+        alt = [e for e, k in ((a, paar[0]), (b, paar[1])) if k not in neu]
+        gruppe = (alt[0] if alt else b).get("gruppe") or a.get("gruppe") or f"gleich_{b['id']}"
+        for e, k in ((a, paar[0]), (b, paar[1])):
+            if k in neu:
+                e["gruppe"] = gruppe
+    return entwurf
+
+
+def _alle_kennungen(regelwerk: dict[str, Any]) -> set[str]:
+    return {
+        str(e.get("id"))
+        for liste in ae.ARTEN.values()
+        for e in regelwerk.get(liste) or []
+        if isinstance(e, dict)
+    }
+
+
+def _freie_kennung(regelwerk: dict[str, Any], art: str) -> str:
+    """Eine Kennung, die es im Regelwerk noch nicht gibt (ki_hinweis_1, ki_hinweis_2 …)."""
+    da = _alle_kennungen(regelwerk)
+    n = 1
+    while f"ki_{art}_{n}" in da:
+        n += 1
+    return f"ki_{art}_{n}"
 
 
 def _neue_knoten(aenderungen: list[dict[str, Any]]) -> list[str]:

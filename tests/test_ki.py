@@ -16,6 +16,7 @@ from custom_components.homebrain.anonym import (
     bereinige_text,
     fehler_anonym,
     katalog_anonym,
+    merke_regelwerk,
     pruefpunkte_anonym,
     regelwerk_anonym,
 )
@@ -966,3 +967,120 @@ def test_anfrage_mit_fokus_nennt_den_neuen_knoten():
     text = baue_anfrage("Neue Frage", [], [], {}, {"fragen": [{"id": "f09"}]}, fokus="f09")
     assert "## Neuer Knoten\nDer Bewohner hat den Knoten f09 eben neu angelegt" in text
     assert "schluss.f09" in text
+
+
+def test_neuer_eintrag_mit_vergebener_kennung_bekommt_eine_freie():
+    """0.11.1: Nimmt die KI für etwas Neues einen Schlüssel, der schon einem Eintrag anderer Art gehört,
+    entsteht keine doppelte Kennung mehr, an der sie sich im Kreis dreht."""
+    echt = Regelwerk.from_dict(persoenliches_regelwerk()).to_dict()
+    s_ = Schluessel()
+    regelwerk_anonym(s_, echt)
+    q_tuer = s_.hin["binary_sensor.tuer_kinderzimmer_erika"]
+    ort = s_.hin["waldi_ort"]  # Schlüssel der Ortsfrage
+    antwort = {
+        "hinzufuegen": {
+            "hinweise": [{"id": ort, "frage": s_.hin["erika_schlaeft"], "quelle": q_tuer, "punkte": 1}],
+            "fragen": [{"id": s_.hin["erika_taste"], "name": "neu"}],  # Knoten: nicht still umbenennen
+        }
+    }
+    e = baue_entwurf(echt, antwort, s_)
+    neu = Regelwerk.from_dict(e["entwurf"])
+    assert neu.validate() == []
+    assert any(
+        h.id == "ki_hinweis_1" and h.quelle == "binary_sensor.tuer_kinderzimmer_erika" for h in neu.hinweise
+    )
+    assert neu.ortsfrage("waldi_ort") is not None
+    assert len(e["fehler"]) == 1 and "gehört schon einem anderen Eintrag" in e["fehler"][0]
+
+
+def test_ort_hinweise_haben_eigene_schluessel():
+    s_ = Schluessel()
+    merke_regelwerk(s_, {"hinweise": [{"id": "a_b"}], "orthinweise": [{"id": "c_d"}]})
+    assert s_.hin["a_b"] == "h01" and s_.hin["c_d"] == "l01"
+
+
+def test_entwurf_gruppiert_neue_doppelte_kanten_und_zeigt_nur_eigene_warnungen():
+    echt = radar_regelwerk()
+    # Eine alte Doppelzählung, die die KI nicht berührt: gehört nicht in die Warnungen dieses Vorschlags
+    echt["hinweise"].append(
+        {"id": "radar_alt", "frage": "mensch_raum_a", "quelle": "binary_sensor.radar_a", "punkte": 1}
+    )
+    assert Regelwerk.from_dict(echt).warnungen()
+    s_ = Schluessel()
+    regelwerk_anonym(s_, echt)
+    radar = s_.hin["binary_sensor.radar_a"]
+    antwort = {
+        "hinzufuegen": {
+            "fragen": [{"id": "neu", "name": "Neu"}],
+            "hinweise": [
+                {"id": "neu_an", "frage": "neu", "quelle": radar, "punkte": 2},
+                {"id": "neu_lange", "frage": "neu", "quelle": radar, "punkte": 1},
+            ],
+        },
+    }
+    e = baue_entwurf(echt, antwort, s_)
+    assert e["fehler"] == []
+    je = {h["id"]: h for h in e["entwurf"]["hinweise"]}
+    assert je["neu_an"]["gruppe"] and je["neu_an"]["gruppe"] == je["neu_lange"]["gruppe"]
+    assert "gruppe" not in je["radar_alt"]  # was die KI nicht angelegt hat, bleibt
+    assert not any("zählt doppelt" in w for w in e["warnungen"])
+
+
+def test_warnung_folgt_merkmalen_aber_nicht_schluessen():
+    rw = radar_regelwerk()
+    rw["merkmale"] = [{"id": "radar_lange", "name": "Radar lange an", "quelle": "binary_sensor.radar_a"}]
+    rw["fragen"].append({"id": "zwei", "name": "Zwei"})
+    rw["hinweise"] += [
+        {"id": "ueber_merkmal", "frage": "zwei", "quelle": "merkmal.radar_lange", "punkte": 1},
+        {"id": "direkt", "frage": "zwei", "quelle": "binary_sensor.radar_a", "punkte": 1},
+        {"id": "ueber_schluss", "frage": "zwei", "quelle": "schluss.mensch_raum_a", "punkte": 1},
+    ]
+    w = Regelwerk.from_dict(rw).warnungen()
+    assert any("'ueber_merkmal'" in x and "'direkt'" in x for x in w)
+    assert not any("'ueber_schluss'" in x for x in w)
+
+
+async def test_ki_bessert_fehler_selbst_nach(hass, setup, hass_ws_client, monkeypatch):
+    """0.11.1: Hat ein Vorschlag Fehler, geht er mit genau diesen Fehlern noch einmal an die KI."""
+    import re
+
+    from homeassistant.core import SupportsResponse
+
+    await _bereit(hass, setup, monkeypatch)
+    gesehen: list[str] = []
+
+    async def dienst(call):
+        gesehen.append(call.data["instructions"])
+        if len(gesehen) == 1:
+            antwort = {
+                "erklaerung": "Neue Frage mit einem Hinweis.",
+                "hinzufuegen": {
+                    "fragen": [{"id": "gaeste", "name": "Gäste da"}],
+                    "hinweise": [{"id": "gaeste_radar", "frage": "gaeste", "quelle": "q777", "punkte": 2}],
+                },
+            }
+        else:
+            q = next(k for k in re.findall(r"\bq\d+\b", gesehen[-1]) if k != "q777")
+            antwort = {
+                "erklaerung": "Quelle berichtigt.",
+                "hinzufuegen": {
+                    "hinweise": [{"id": "gaeste_radar", "frage": "gaeste", "quelle": q, "punkte": 2}]
+                },
+            }
+        return {"data": json.dumps(antwort)}
+
+    hass.services.async_register("ai_task", "generate_data", dienst, supports_response=SupportsResponse.ONLY)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "homebrain/ki/senden", "ziel": "Sind Gäste da?"})
+    r = await client.receive_json()
+    assert r["success"], r
+    e = r["result"]
+    assert len(gesehen) == 2 and "Behebe genau diese Fehler" in gesehen[1] and "q777" in gesehen[1]
+    assert e["nachgebessert"] == 1 and e["fehler"] == []
+    assert {(a["art"], a["id"]) for a in e["aenderungen"]} == {
+        ("frage", "gaeste"),
+        ("hinweis", "gaeste_radar"),
+    }
+    assert e["erklaerung"] == "Neue Frage mit einem Hinweis."  # die erste Erklärung bleibt
+    for wort in GEHEIM:
+        assert wort not in gesehen[1], wort

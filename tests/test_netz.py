@@ -264,8 +264,9 @@ def test_warnung_doppelzaehlung():
     rw = Regelwerk.from_dict(daten)
     assert rw.validate() == []
     w = rw.warnungen()
-    # draussen: direkt die Tür und über den Schluss „aufbruch“ noch einmal die Tür
-    assert any("'h_kette'" in x and "'h_tuer_direkt'" in x for x in w)
+    # draussen: direkt die Tür und der Schluss „aufbruch“: Ein Schluss ist eine eigene Beobachtung,
+    # was unter ihm liegt, wird nicht verfolgt (sonst meldet ein großes Netz Hunderte Paare)
+    assert not any("'h_kette'" in x for x in w)
     # aufbruch: Merkmal und direkte Kante beruhen auf derselben Tür
     assert any("'h_tuer'" in x and "'h_tuer_a'" in x for x in w)
     # gemeinsame Gruppe: keine Warnung mehr

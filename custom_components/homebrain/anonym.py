@@ -172,7 +172,7 @@ def merke_regelwerk(s: Schluessel, daten: dict[str, Any]) -> None:
         s.gib(str(r["id"]), "r")
     for liste, art in (
         ("fragen", "f"), ("ortsfragen", "o"), ("zustaende", "z"), ("merkmale", "m"), ("hinweise", "h"),
-        ("orthinweise", "h"), ("anker", "a"), ("gewohnheiten", "g"),
+        ("orthinweise", "l"), ("anker", "a"), ("gewohnheiten", "g"),
     ):  # fmt: skip
         for e in daten.get(liste, []):
             s.gib(str(e["id"]), art)

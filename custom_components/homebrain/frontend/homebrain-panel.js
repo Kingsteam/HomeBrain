@@ -596,7 +596,7 @@ function kiTreffer(D, K) {
 }
 function kiRunde(D, U, M, d, i, letzte) {
   if (d.rolle === 'nutzer') return `<div class="rede ich"><small>Du</small><p>${esc(d.text)}</p>${(d.vorschlaege || []).length ? `<div class="chips">${d.vorschlaege.map((v) => `<span class="chip">Messgröße: ${esc(kiQuelleName(D, v))}</span>`).join('')}</div>` : ''}</div>`;
-  const E = d.E, liste = (t, kl, xs) => (xs && xs.length ? `<h4>${t}</h4><ul class="punkte ${kl}">${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
+  const E = d.E, li = (xs) => xs.map((x) => `<li>${esc(x)}</li>`).join(''), liste = (t, kl, xs) => (xs && xs.length ? `<h4>${t}</h4><ul class="punkte ${kl}">${li(xs.slice(0, 5))}</ul>${xs.length > 5 ? `<details class="mehr"><summary>${xs.length - 5} weitere</summary><ul class="punkte ${kl}">${li(xs.slice(5))}</ul></details>` : ''}` : '');
   const gut = E.entwurf && !(E.fehler || []).length, aus = U.laeuft ? ' disabled' : '';
   let fuss = '';
   if (d.uebernommen) fuss = `<p>${marke('gut', 'Übernommen')} Dieser Vorschlag gilt jetzt. Rücknahme unter „Verlauf“.</p>`;
@@ -605,9 +605,9 @@ function kiRunde(D, U, M, d, i, letzte) {
   else if ((E.fehler || []).length) fuss = `<p class="hinweis schlecht">Der Vorschlag hat noch Fehler und lässt sich so nicht übernehmen. ${E.entwurf ? 'Was ging, ist gemerkt: Die KI bekommt ihren Entwurf und genau diese Fehler und bessert nur aus.' : 'Die KI bekommt die Fehler und versucht es anders.'}</p><div class="knoepfe"><button class="k haupt" data-a="ki-korrektur"${aus}>KI um Korrektur bitten</button></div>`;
   const kurz = E.abgeschnitten ? `<p class="hinweis">Die Antwort der KI war zu lang und wurde abgeschnitten. Angekommen ist nur der Anfang. ${letzte && !d.uebernommen ? `Die KI kann dort weitermachen.</p><div class="knoepfe"><button class="k" data-a="ki-weiter"${aus}>KI weitermachen lassen</button></div><p class="klein">Auf Dauer hilft: beim KI-Dienst eine längere Antwort erlauben (in Home Assistant beim AI Task „Maximum tokens“ höher stellen) oder ein stärkeres Modell wählen.` : ''}</p>` : '';
   return `<div class="rede ki"><small>KI</small>
-    ${E.rueckfrage ? `<p><b>${esc(E.rueckfrage)}</b></p>` : ''}${E.erklaerung ? `<p>${esc(E.erklaerung)}</p>` : ''}
+    ${E.rueckfrage ? `<p><b>${esc(E.rueckfrage)}</b></p>` : ''}${E.erklaerung ? `<p>${esc(E.erklaerung)}</p>` : ''}${E.nachgebessert ? `<p class="klein">HomeBrain hat die KI ${E.nachgebessert === 1 ? 'einmal' : E.nachgebessert + '-mal'} selbst nachbessern lassen.</p>` : ''}
     ${(E.aenderungen || []).length ? `<h4>Änderungen am Netz</h4><ul class="punkte">${E.aenderungen.map((a) => `<li>${marke('blau', KI_AKT[a.aktion] || a.aktion)} ${esc(a.art)}${a.name && a.name !== a.id ? ` „${esc(a.name)}“` : ''} <code>${esc(a.id)}</code></li>`).join('')}</ul>` : E.rueckfrage || E.erklaerung ? '' : '<p>Die KI schlägt keine Änderung vor.</p>'}
-    ${liste('Das ging nicht', 'schlecht', E.fehler)}${liste('Warnungen', 'warn', E.warnungen)}${liste('Diese Messpunkte fehlen laut KI', '', E.messpunkte_fehlen)}${kurz}${fuss}</div>`;
+    ${liste('Das ging nicht', 'schlecht', E.fehler)}${liste('Zum Prüfen (kein Fehler, der Vorschlag gilt trotzdem)', 'warn', E.warnungen)}${liste('Diese Messpunkte fehlen laut KI', '', E.messpunkte_fehlen)}${kurz}${fuss}</div>`;
 }
 function vKi(D, U) {
   const K = U.ki, M = modell(D.netz), n = K.dialog.length, wartet = n && K.dialog[n - 1].rolle === 'nutzer';
@@ -874,7 +874,7 @@ select,input[type=time],input[type=password]{font:inherit;color:var(--hb-text);b
 .kliste.nav li{padding:0;background:none}.nz-geh{all:unset;box-sizing:border-box;width:100%;display:flex;align-items:center;gap:8px;font-size:13px;background:var(--hb-flaeche);border-radius:12px;padding:7px 10px;cursor:pointer}
 .nz-geh:hover{background:color-mix(in srgb,var(--hb-akzent) 12%,var(--hb-flaeche))}.nz-geh:focus-visible{outline:2px solid var(--hb-fokus);outline-offset:1px}
 .nz-geh .pf{color:var(--hb-text2);flex:none}.nz-geh .nm{flex:1;min-width:0}.nz-geh .gw{color:var(--hb-text2);white-space:nowrap}.nz-geh .gw.pos{color:var(--hb-gut)}.nz-geh .gw.neg{color:var(--hb-gegen)}.nz-geh b.sz{font-weight:400;color:var(--hb-text2)}
-.wege details.mehr{margin-top:4px}.wege details.mehr>summary{cursor:pointer;color:var(--hb-akzent);font-size:13px;padding:4px 2px}.wege details.mehr>ul{margin-top:4px}
+.wege details.mehr,.rede details.mehr{margin-top:4px}.wege details.mehr>summary,.rede details.mehr>summary{cursor:pointer;color:var(--hb-akzent);font-size:13px;padding:4px 2px}.wege details.mehr>ul,.rede details.mehr>ul{margin-top:4px}
 .nz-weg{display:flex;align-items:center;gap:10px;margin-bottom:6px}.nz-weg small{color:var(--hb-text2)}.wege{margin:4px 0 10px}
 .legende i.lg-pos{width:22px;height:0;border-top:2.5px solid var(--nz-pos);border-radius:0}.legende i.lg-neg{width:22px;height:0;border-top:2.5px solid var(--nz-neg);border-radius:0}
 #meldung.da{opacity:1}@media (prefers-reduced-motion:reduce){#meldung{transition:none}}

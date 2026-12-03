@@ -768,35 +768,60 @@ class Regelwerk:
             quellen += [r.belegt for r in self.raeume]
         return frozenset().union(*(self.wurzeln(q, besucht) for q in quellen))
 
-    def warnungen(self) -> list[str]:
-        """Hinweise auf mögliche Doppelzählung (kein Fehler, das Regelwerk gilt trotzdem).
+    def _grund(self, quelle: str, _besucht: frozenset[str] = frozenset()) -> frozenset[str]:
+        """Was eine Kante liest: Entitäten (durch Merkmale hindurch), Schlüsse als sie selbst."""
+        ziel = self._ziel(quelle)
+        if ziel is None:
+            return frozenset({quelle}) if verweis(quelle)[0] == "entitaet" else frozenset()
+        if ziel[0] != "merkmal":
+            return frozenset({f"{ziel[0]} {ziel[1]}"})
+        if quelle in _besucht:
+            return frozenset()
+        quellen = [q for n, _w, q, _b in self.kanten() if n == ziel]
+        return frozenset().union(*(self._grund(q, _besucht | {quelle}) for q in quellen))
+
+    def doppelte(self) -> list[tuple[tuple[str, str], tuple[str, str], frozenset[str]]]:
+        """Paare von Kanten, die dieselbe Beobachtung zweimal zählen: ((art, id), (art, id), gemeinsam).
 
         Zwei Kanten in denselben Knoten (bei Ortsfragen: in denselben Raum), die
-        auf derselben Entität beruhen, zählen dieselbe Beobachtung zweimal. Abhilfe:
-        beide in eine gemeinsame `gruppe` legen oder eine Kante entfernen.
+        auf derselben Beobachtung beruhen, ohne gemeinsame `gruppe`.
+
+        Verglichen wird nur, was eine Kante selbst liest: die Entität oder, durch
+        Merkmale hindurch, deren Entitäten. Fragen, Ortsfragen und Zustände sind
+        eigene Schlüsse und zählen als eine Beobachtung für sich; was unter ihnen
+        liegt, wird nicht verfolgt (sonst meldet jedes größere Netz Hunderte Paare).
         """
-        stapel: dict[tuple[str, ...], list[tuple[str, str | None, frozenset[str]]]] = {}
+        stapel: dict[tuple[str, ...], list[tuple[tuple[str, str], str | None, frozenset[str]]]] = {}
         for h in self.hinweise:
             if h.aktiv:
                 stapel.setdefault(("frage", h.frage), []).append(
-                    (f"Hinweis {h.id!r}", h.gruppe, self.wurzeln(h.quelle))
+                    (("hinweis", h.id), h.gruppe, self._grund(h.quelle))
                 )
         for oh in self.orthinweise:
             if oh.aktiv:
                 stapel.setdefault(("ortsfrage", oh.ortsfrage, oh.raum), []).append(
-                    (f"Ort-Hinweis {oh.id!r}", oh.gruppe, self.wurzeln(oh.quelle))
+                    (("orthinweis", oh.id), oh.gruppe, self._grund(oh.quelle))
                 )
-        aus: list[str] = []
+        aus = []
         for liste in stapel.values():
-            for i, (wo_a, gruppe_a, w_a) in enumerate(liste):
-                for wo_b, gruppe_b, w_b in liste[i + 1 :]:
+            for i, (a, gruppe_a, w_a) in enumerate(liste):
+                for b, gruppe_b, w_b in liste[i + 1 :]:
                     gemeinsam = w_a & w_b
                     if gemeinsam and not (gruppe_a and gruppe_a == gruppe_b):
-                        aus.append(
-                            f"{wo_a} und {wo_b} beruhen beide auf {', '.join(sorted(gemeinsam))}: "
-                            "zählt doppelt (gemeinsame gruppe setzen?)"
-                        )
+                        aus.append((a, b, gemeinsam))
         return aus
+
+    def warnungen(self) -> list[str]:
+        """Hinweise auf mögliche Doppelzählung (kein Fehler, das Regelwerk gilt trotzdem).
+
+        Abhilfe: beide Kanten in eine gemeinsame `gruppe` legen oder eine entfernen.
+        """
+        name = {"hinweis": "Hinweis", "orthinweis": "Ort-Hinweis"}
+        return [
+            f"{name[a[0]]} {a[1]!r} und {name[b[0]]} {b[1]!r} beruhen beide auf {', '.join(sorted(g))}: "
+            "zählt doppelt (gemeinsame gruppe setzen?)"
+            for a, b, g in self.doppelte()
+        ]
 
     def frage(self, frage_id: str) -> Frage | None:
         return next((f for f in self.fragen if f.id == frage_id), None)

@@ -98,8 +98,14 @@ Panel „HomeBrain“, Reiter „KI-Dialog“.
 4. „Nachrechnen“ zeigt, wie oft die neue Frage in den letzten sieben Tagen Ja gesagt hätte. „Im Netz ansehen“ zeigt den Vorschlag als Vorschau im Netz; „Zurück zum Gespräch“ führt zurück.
 5. Erst „Übernehmen“ bringt die Frage ins Netz. Rücknahme unter „Verlauf“.
 
+**Klartext genügt (ab 0.11.1):** Beschreiben, was HomeBrain erkennen soll, wie man es einem Menschen sagen würde („Es sind Gäste da, wenn mehr Leute im Haus sind als wir zwei“). Die KI baut daraus einen fertigen Vorschlag und nennt ihre Annahmen in der Erklärung, statt nachzufragen. Passt eine Annahme nicht, einfach darunter schreiben.
+
+**Selbst nachbessern (ab 0.11.1):** Hat ein Vorschlag Fehler, schickt HomeBrain ihn von selbst bis zu zweimal mit genau diesen Fehlern an die KI zurück. Unter dem Vorschlag steht dann „HomeBrain hat die KI … nachbessern lassen“. Gezeigt wird der beste Stand.
+
+**„Zum Prüfen“ unter einem Vorschlag:** Kein Fehler, der Vorschlag gilt trotzdem. Meist heißt es, dass zwei Kanten in dieselbe Frage denselben Sensor lesen und ihn damit doppelt zählen. Neue Kanten der KI legt HomeBrain in so einem Fall selbst in eine gemeinsame Gruppe (dann zählt nur die stärkere). Gezeigt wird nur, was der Vorschlag berührt; eine Kante, die auf einer anderen Antwort beruht (etwa „Anwesenheit im Raum“), zählt als eigene Beobachtung und wird nicht gemeldet.
+
 **Wenn etwas nicht klappt (ab 0.9):**
-- **„Das ging nicht“ unter einem Vorschlag:** Einzelne Bausteine der KI waren falsch. Was ging, ist gemerkt. „KI um Korrektur bitten“ schickt der KI ihren Entwurf und genau diese Fehler; sie bessert nur aus, statt von vorn zu beginnen.
+- **„Das ging nicht“ unter einem Vorschlag:** Einzelne Bausteine der KI waren falsch, auch nach dem Nachbessern. Was ging, ist gemerkt. „KI um Korrektur bitten“ schickt der KI ihren Entwurf und genau diese Fehler; sie bessert nur aus, statt von vorn zu beginnen.
 - **„Die Antwort der KI war zu lang und wurde abgeschnitten“:** Der KI-Dienst erlaubt nur eine begrenzte Antwortlänge. Der Anfang ist verwertet; „KI weitermachen lassen“ holt den Rest. Auf Dauer hilft, beim KI-Dienst eine längere Antwort zu erlauben (Home Assistant: Einstellungen, Geräte und Dienste, beim KI-Dienst den Eintrag „AI Task“ öffnen, „Empfohlene Einstellungen“ abwählen, „Maximum tokens“ höher stellen) oder ein stärkeres Modell zu wählen.
 - **„Noch keine Antwort“ mit einer Erklärung:** Die KI hat leer oder unlesbar geantwortet, auch beim zweiten Versuch (HomeBrain fragt einmal von selbst nach). Die Bitte in kleinere Schritte teilen oder einen anderen KI-Dienst wählen.
 

@@ -2,6 +2,16 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.11.1] - 2026-12-03
+### Behoben: KI-Dialog drehte sich im Kreis
+- **Eigene Schlüssel für Ort-Hinweise.** Hinweise und Ort-Hinweise bekamen für die KI dieselbe Schlüsselart. Vergab die KI für eine neue Kante einen Schlüssel, den es als Ort-Hinweis schon gab, landete die neue Kante auf dem alten Eintrag; danach meldete jede Runde „Kennung doppelt“. Ort-Hinweise haben jetzt eigene Schlüssel.
+- **Doppelte Kennung bei neuen Kanten.** Gehört eine Kennung schon einem anderen Eintrag, bekommt eine neue Kante, ein Anker oder eine Gewohnheit von selbst eine freie Kennung. Bei neuen Knoten nennt der Fehler klar, was zu tun ist.
+- **Warnung „zählt doppelt“ nur noch, wo es stimmt.** Verglichen wird, was eine Kante selbst liest (Sensor, durch Merkmale hindurch). Eine andere Antwort (Frage, Ort, Gedächtnis) zählt als eigene Beobachtung; was unter ihr liegt, wird nicht mehr verfolgt. Bisher meldete ein größeres Netz Hunderte Paare.
+### Geändert: KI-Dialog baut statt zu fragen
+- **Selbst nachbessern.** Hat ein Vorschlag Fehler, geht er von selbst bis zu zweimal mit genau diesen Fehlern an die KI zurück (`nachgebessert` in der Antwort von `homebrain/ki/senden`). Der Bewohner sieht den besten Stand mit allen Änderungen und der ersten Erklärung.
+- **Neue Anleitung für die KI.** Bauen statt fragen: Annahmen in der Erklärung nennen, Rückfragen nur, wenn wirklich nichts geht. Neue Kennungen sprechend, nie in Schlüsselform. Regeln für Zähler (Personen zählen: Schwelle statt Summe, eine Kante je Raum, Tiere vorsichtig).
+- **Doppelte Kanten gruppiert.** Neue Kanten der KI, die denselben Sensor in dieselbe Frage lesen, kommen von selbst in eine gemeinsame Gruppe. Warnungen unter einem Vorschlag betreffen nur noch, was er berührt; lange Listen sind eingeklappt.
+
 ## [0.11.0] - 2026-12-03
 ### Geändert: Netz-Ansicht neu gezeichnet
 - **Graphviz statt Cytoscape.** Das Netz wird mit Graphviz (dot) gelegt, als WebAssembly im Browser (@hpcc-js/wasm-graphviz 1.30.0, Graphviz 16.1.0). Die Linien laufen als weiche Kurven um die Kästen herum statt quer darüber. Lizenzen (Apache-2.0, EPL-2.0) in `frontend/lib/LIZENZEN.md`.
