@@ -298,7 +298,7 @@ function vNetz(D, U) {
   return `<div class="netz-layout"><section class="karte"><header><h2>Schlussnetz</h2><small>${g.knoten} Knoten${g.sichtbar < g.knoten ? `, ${g.sichtbar} gezeigt` : ''}, ${g.verbindungen} Verbindungen, ${g.sensoren} Sensoren</small></header>
     <div class="karte-in">${vorschau}${leiste}
     <div id="cy-platz" class="nz-graf" role="img" aria-label="Netzgrafik. Ziehen verschiebt, Mausrad oder zwei Finger zoomen. Die Suche mit Eingabetaste fährt zu den Treffern."><p class="leer">Netz wird gezeichnet …</p></div>
-    <p class="nz-info klein" id="nz-info" aria-live="polite">Kasten anklicken: Einstellungen und Wege zu den Nachbarn. Zweimal tippen: heranzoomen. Bündel anklicken: Sensoren einzeln. Je näher, desto mehr Beschriftung.</p>
+    <p class="nz-info klein" id="nz-info" aria-live="polite">Kasten anklicken: Das Bild fährt hin, rechts stehen die Wege zu den Nachbarn. Eine Linie am gewählten Kasten führt weiter. Leerer Grund: wieder das ganze Netz. Zweimal tippen: noch näher.</p>
     ${legende}
     <details class="hilfe" id="netz-hilfe"><summary>So wird gerechnet</summary><p class="klein">Jede Kante gibt Punkte von −10 bis +10: einen Wert, wenn die Quelle zutrifft, und einen, wenn sie nicht zutrifft. „Weiß nicht“ gibt nie Punkte. Die Summe wird zur Wahrscheinlichkeit: 0 Punkte sind 50 %, +3 sind 95 %, −3 sind 5 %. Gestrichelt: zählt nur, wenn der Knoten davor zutrifft.</p></details>
     </div></section>
@@ -810,7 +810,7 @@ tr:last-child td{border-bottom:0}td.r,th.r{text-align:right}
 .ka.spitze{fill:var(--hb-text2);stroke-width:1!important;stroke-dasharray:none}.ka.spitze.pos{fill:var(--hb-akzent)}.ka.spitze.neg{fill:var(--hb-gegen)}.ka.spitze.an{fill:var(--hb-akzent)}
 .pille-nurwenn rect{stroke-dasharray:4 3}
 .editor{position:fixed;z-index:5;top:16px;right:16px;bottom:16px;width:min(400px,calc(100vw - 32px));overflow:auto;box-shadow:var(--hb-erhaben-hi)}
-:host(.schmal) .editor{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:62vh}
+:host(.schmal) .editor{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:52vh}
 .regler{display:flex;flex-direction:column;gap:2px}.regler label,.fl{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--hb-text2)}
 .regler output{color:var(--hb-text);font-weight:500;font-size:14px}input[type=range]{width:100%;accent-color:var(--hb-akzent);margin:2px 0}
 .feld{display:flex;flex-direction:column;gap:3px;min-width:0}
@@ -945,59 +945,69 @@ class HomeBrainPanel extends Basis {
     g.els.forEach((e) => { if (e.group === 'edges') [e.data.source, e.data.target].forEach((n) => (this._gvNachbarn[n] = this._gvNachbarn[n] || []).push(e.data)); });
     this._gvEreignisse(platz);
     this._netzMarke();
+    /* Der Fokus folgt der Auswahl: Wählen fährt auf den Knoten und seine Nachbarn, passend zur freien Fläche;
+       nichts gewählt zeigt wieder das ganze Netz. Ändert sich die Fläche (Fenster, Blatt, Drehen), passt sich der Ausschnitt an. */
+    const w = U.vorschau ? null : U.wahl, key = w ? w.typ + ':' + w.id : '', mass = platz.clientWidth + 'x' + platz.clientHeight;
+    const ziel = this._gvNachLegen; this._gvNachLegen = null;
     if (neu || !this._gv) { this._gv = { x: 0, y: 0, s: 1 }; this._gvZeige(null, 0, false); } else this._gvSetze(false);
-    const w = U.vorschau ? null : U.wahl, key = w ? w.typ + ':' + w.id : '';
-    if (key && key !== this._gvWahl) this._gvHin(this._gvFlug ? 'flug' : 'auto');
-    this._gvFlug = false; this._gvWahl = key;
+    if (key && (key !== this._gvWahl || neu || mass !== this._gvMass)) this._gvHin(key === this._gvWahl ? 'still' : neu ? 'hin' : 'flug');
+    else if (!key && ziel && this._gvG[ziel]) this._gvHin('still', [this._gvG[ziel]].concat(this._gvNahe(ziel)));
+    else if (!key && this._gvWahl && !neu) this._gvZeige(null, 0, 0.6);
+    this._gvWahl = key; this._gvMass = mass;
   }
-  /* Den gewählten Knoten ins Bild holen, im freien Teil neben dem Einstellungsblatt (am Handy über ihm).
-     auto: nur, wenn er nicht schon gut zu sehen ist; flug: über einen Überblick hinfahren (Wegweiser);
-     nah: heranzoomen, bis die Schrift gut lesbar ist (zweimal tippen). */
-  _gvHin(modus) {
+  /* Den Fokus setzen: der gewählte Knoten (oder die übergebenen Elemente) mit seinen direkten Nachbarn, im freien Teil
+     neben dem Einstellungsblatt (am Handy über ihm). Die Schrift bleibt lesbar; passt das Umfeld nicht, steht der Knoten
+     in der Mitte. flug: über einen Überblick hinfahren, wenn das Ziel weit weg ist; still: ohne Bewegung;
+     nah: noch näher heran (zweimal tippen). */
+  _gvHin(modus, liste) {
     const platz = this._cyDiv, v = this._gv;
     if (!platz || !v) return;
-    const ed = this.$('#editor'), breit = ed && !this._narrow ? ed.offsetWidth + 32 : 0, rand = platz.clientWidth - breit >= 420 ? breit : 0, schmal = platz.clientWidth < 600;
+    const ed = this.$('#editor'), breit = ed && !this._narrow ? ed.offsetWidth + 32 : 0, rand = platz.clientWidth - breit >= 420 ? breit : 0, schmal = platz.clientWidth - rand < 600;
     const pr = platz.getBoundingClientRect(), er = ed && this._narrow ? ed.getBoundingClientRect() : null, unten = er && er.top > pr.top + 120 && er.top < pr.bottom ? pr.bottom - er.top : 0;
-    const sel = this._gvBox(platz.querySelectorAll('g.node.sel, g.edge.sel')), box = schmal ? sel : this._gvBox(platz.querySelectorAll('g.node.an, g.node.sel, g.edge.sel'));
-    if (!box || !sel) return;
-    const W = platz.clientWidth - rand, H = platz.clientHeight - unten, P = 24;
-    const passt = Math.min(1.3, (W - 2 * P) / box.w, (H - 2 * P) / box.h);
-    if (modus === 'nah') {
-      /* Lesegröße, die Nachbarn so weit es geht dazu; Mitte bleibt der gewählte Knoten. */
-      const s = Math.max(1.05, Math.min(1.6, passt));
-      this._gv = { s, x: W / 2 - s * (sel.x + sel.w / 2), y: H / 2 - s * (sel.y + sel.h / 2) };
-      this._gvSetze(0.4); return;
-    }
-    const draussen = v.x + box.x * v.s < 0 || v.y + box.y * v.s < 0 || v.x + (box.x + box.w) * v.s > W || v.y + (box.y + box.h) * v.s > H;
-    if (modus === 'auto' && !(passt > v.s * 1.4 || draussen)) return;
-    /* Lesbar bleiben: Ist das Umfeld zu groß, zählt nur der Knoten selbst mit seinen nächsten Nachbarn. */
-    const ziel = passt < 0.55 && !schmal ? this._gvBox([...platz.querySelectorAll('g.node.sel')].concat(this._gvNahe())) || sel : box;
-    if (modus !== 'flug') { this._gvZeige(ziel, rand, true, unten); return; }
-    /* Flug: erst so weit zurück, dass alter und neuer Ort im Bild sind, dann hinein. */
-    const sicht = { x: -v.x / v.s, y: -v.y / v.s, w: W / v.s, h: H / v.s }, x1 = Math.min(sicht.x, ziel.x), y1 = Math.min(sicht.y, ziel.y);
-    const ueber = { x: x1, y: y1, w: Math.max(sicht.x + sicht.w, ziel.x + ziel.w) - x1, h: Math.max(sicht.y + sicht.h, ziel.y + ziel.h) - y1 }, nr = (this._gvFlugNr = (this._gvFlugNr || 0) + 1);
-    const weit = ueber.w > sicht.w * 1.15 || ueber.h > sicht.h * 1.15;
-    if (!weit) { this._gvZeige(ziel, rand, 0.45, unten); return; }
-    this._gvZeige(ueber, rand, 0.35, unten);
-    setTimeout(() => { if (nr === this._gvFlugNr) this._gvZeige(ziel, rand, 0.5, unten); }, 400);
+    const kern = liste ? liste.slice(0, 1) : [...platz.querySelectorAll('g.node.sel, g.edge.sel')];
+    const sel = this._gvBox(kern), box = this._gvBox(liste || kern.concat(this._gvNahe()));
+    if (!sel || !box) return;
+    const W = platz.clientWidth - rand, H = platz.clientHeight - unten, P = 28;
+    const passt = Math.min((W - 2 * P) / box.w, (H - 2 * P) / box.h);
+    /* Lesegröße je nach Fläche: am Handy näher heran, damit die Schrift reicht. */
+    const lesbar = modus === 'nah' ? 1.05 : schmal ? 0.85 : 0.62, hoch = modus === 'nah' ? 1.6 : 1.3;
+    const s = Math.max(lesbar, Math.min(hoch, passt)), m = passt >= lesbar && modus !== 'nah' ? box : sel;
+    const ziel = { s, x: W / 2 - s * (m.x + m.w / 2), y: H / 2 - s * (m.y + m.h / 2) }, nr = (this._gvFlugNr = (this._gvFlugNr || 0) + 1);
+    const setze = (z, t) => { this._gv = { ...z }; this._gvSetze(t); };
+    if (modus !== 'flug') { setze(ziel, modus === 'still' ? 0 : 0.45); return; }
+    /* Flug: Liegt das Ziel weit weg, erst so weit zurück, dass alter und neuer Ort im Bild sind, dann hinein. */
+    const sicht = { x: -v.x / v.s, y: -v.y / v.s, w: W / v.s, h: H / v.s }, zs = { x: -ziel.x / s, y: -ziel.y / s, w: W / s, h: H / s };
+    const x1 = Math.min(sicht.x, zs.x), y1 = Math.min(sicht.y, zs.y), x2 = Math.max(sicht.x + sicht.w, zs.x + zs.w), y2 = Math.max(sicht.y + sicht.h, zs.y + zs.h);
+    const weit = (x2 - x1) > Math.max(sicht.w, zs.w) * 1.35 || (y2 - y1) > Math.max(sicht.h, zs.h) * 1.35;
+    if (!weit) { setze(ziel, 0.5); return; }
+    const su = Math.min(W / (x2 - x1), H / (y2 - y1));
+    setze({ s: su, x: W / 2 - su * (x1 + x2) / 2, y: H / 2 - su * (y1 + y2) / 2 }, 0.4);
+    setTimeout(() => { if (nr === this._gvFlugNr) setze(ziel, 0.55); }, 430);
   }
-  /* Die direkten Nachbarknoten des gewählten Knotens (ohne die Linien), für ein lesbares Umfeld. */
-  _gvNahe() {
-    const G = this._gvG || {}, sel = Object.values(G).find((el) => el.classList.contains('sel') && el.classList.contains('node'));
-    if (!sel) return [];
-    const id = sel._hb.id, nah = new Set();
+  /* Die direkten Nachbarknoten eines Knotens (Vorgabe: der gewählte), für ein lesbares Umfeld. Bei einer gewählten Linie ihre Enden. */
+  _gvNahe(id) {
+    const G = this._gvG || {}, alle = Object.values(G);
+    if (!id) {
+      const kn = alle.find((el) => el.classList.contains('sel') && el.classList.contains('node'));
+      if (!kn) return alle.filter((el) => el.classList.contains('sel') && el.classList.contains('edge')).flatMap((el) => [G[el._hb.source], G[el._hb.target]]).filter(Boolean);
+      id = kn._hb.id;
+    }
+    const nah = new Set();
     (this._gvNachbarn[id] || []).forEach((k) => { nah.add(k.source); nah.add(k.target); });
     nah.delete(id);
     return [...nah].map((n) => G[n]).filter(Boolean);
   }
   /* Rahmen (in Bildpunkten des ungezoomten Bildes) um einige Elemente. */
   _gvBox(liste) {
-    const svg = this._gvSvg;
-    if (!svg || !liste || !liste.length) return null;
-    const o = svg.getBoundingClientRect(), s = this._gv.s;
+    if (!this._gvSvg || !liste || !liste.length) return null;
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
-    liste.forEach((el) => { const r = el.getBoundingClientRect(); x1 = Math.min(x1, r.left); y1 = Math.min(y1, r.top); x2 = Math.max(x2, r.right); y2 = Math.max(y2, r.bottom); });
-    return { x: (x1 - o.left) / s, y: (y1 - o.top) / s, w: Math.max(1, (x2 - x1) / s), h: Math.max(1, (y2 - y1) / s) };
+    [...liste].forEach((el) => {
+      if (!el || !el.getBBox) return;
+      const b = el.getBBox(), m = el.getCTM();
+      if (!m) return;
+      x1 = Math.min(x1, m.a * b.x + m.e); y1 = Math.min(y1, m.d * b.y + m.f); x2 = Math.max(x2, m.a * (b.x + b.width) + m.e); y2 = Math.max(y2, m.d * (b.y + b.height) + m.f);
+    });
+    return x1 === Infinity ? null : { x: x1, y: y1, w: Math.max(1, x2 - x1), h: Math.max(1, y2 - y1) };
   }
   /* Lage setzen; animiert ist true (0,3 s) oder eine Dauer in Sekunden. Die Zoomstufe bestimmt, wie viel beschriftet ist. */
   _gvSetze(animiert) {
@@ -1055,7 +1065,16 @@ class HomeBrainPanel extends Basis {
       /* Zweimal tippen: auf einen Kasten heranzoomen, auf den leeren Grund alles zeigen. */
       if (zweit && (!id || (el._hb.typ !== 'buendel' && el.classList.contains('node')))) { if (id) this._gvHin('nah'); else this._gvZeige(null, 0, 0.4); return; }
       if (!el || !el._hb) { if (this.U.wahl) this._aktion({ a: 'schliessen' }); return; }
-      if (el.classList.contains('edge')) { if (el._hb.hid && !this.U.vorschau) this._aktion({ a: 'wahl', typ: 'kante', id: el._hb.hid }); return; }
+      if (el.classList.contains('edge')) {
+        /* Eine Linie am gewählten Knoten führt zum Knoten am anderen Ende (wie die Wegweiser); sonst öffnet sie das Gewicht. */
+        const w = this.U.wahl, hier = w && w.typ !== 'kante' ? (w.typ === 'quelle' ? 's:' : w.typ === 'merkmal' ? 'm:' : 'k:') + w.id : '', d = el._hb;
+        const dort = hier && (d.source === hier ? d.target : d.target === hier ? d.source : '');
+        if (dort && !this.U.vorschau) {
+          if (dort.startsWith('b:')) { this._netzTipp({ typ: 'buendel', ziel: dort.slice(2) }); return; }
+          this._aktion({ a: 'nz-geh', id: dort.startsWith('s:') ? 'q:' + dort.slice(2) : dort }); return;
+        }
+        if (d.hid && !this.U.vorschau) this._aktion({ a: 'wahl', typ: 'kante', id: d.hid }); return;
+      }
       this._netzTipp(el._hb);
     };
     R.addEventListener('pointerup', ende); R.addEventListener('pointercancel', ende);
@@ -1063,7 +1082,7 @@ class HomeBrainPanel extends Basis {
   }
   _netzTipp(d) {
     const N = nzZust(this.U);
-    if (d.typ === 'buendel') { N.auf = N.auf.includes(d.ziel) ? N.auf.filter((x) => x !== d.ziel) : [...N.auf, d.ziel]; this.zeichne(); return; }
+    if (d.typ === 'buendel') { N.auf = N.auf.includes(d.ziel) ? N.auf.filter((x) => x !== d.ziel) : [...N.auf, d.ziel]; this._gvNachLegen = d.ziel; this.zeichne(); return; }
     if (this.U.vorschau) return;
     if (d.typ === 'sensor') { this._aktion(d.hid ? { a: 'wahl', typ: 'kante', id: d.hid } : { a: 'wahl', typ: 'quelle', id: d.e }); return; }
     this._aktion({ a: 'wahl', typ: d.typ, id: d.wid });
@@ -1186,9 +1205,9 @@ class HomeBrainPanel extends Basis {
         const N = nzZust(U), t = d.id.slice(0, 1), id = d.id.slice(2), typ = t === 'q' ? 'quelle' : t === 'm' ? 'merkmal' : 'knoten', w = U.wahl;
         /* Zu einem Sensor: das Bündel des Knotens öffnen, von dem man kommt, damit der Sensor im Bild steht. */
         if (typ === 'quelle' && w && (w.typ === 'knoten' || w.typ === 'merkmal')) { const von = (w.typ === 'merkmal' ? 'm:' : 'k:') + w.id; if (!N.einzeln && !N.auf.includes(von)) N.auf = [...N.auf, von]; }
-        nzSchritt(U); this._gvFlug = true; waehle(D, U, typ, id); break;
+        nzSchritt(U); waehle(D, U, typ, id); break;
       }
-      case 'nz-zurueck': { const N = nzZust(U), l = (N.pfad || []).pop(); if (l) { this._gvFlug = true; waehle(D, U, l.typ, l.id); } break; }
+      case 'nz-zurueck': { const N = nzZust(U), l = (N.pfad || []).pop(); if (l) waehle(D, U, l.typ, l.id); break; }
       case 'nz-art': { const N = nzZust(U); N.aus = N.aus.includes(d.id) ? N.aus.filter((x) => x !== d.id) : [...N.aus, d.id]; break; }
       case 'nz-sensoren': { const N = nzZust(U); if (N.einzeln || N.auf.length) { N.einzeln = false; N.auf = []; } else N.einzeln = true; break; }
       case 'nz-fokus': { const N = nzZust(U); N.fokus = !N.fokus; break; }

@@ -9,6 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 - **Sensorarten.** Form je Art (Bewegung, Belegung, Tür/Fenster, Person, Messwert, Schalter, sonstige), auch als Zeichen auf den Bündeln und in der Legende. Dafür liefert `homebrain/netz` je Quelle die `klasse` (device_class) mit.
 - **Zoomen mit Stufen.** Mausrad, Ziehen, zwei Finger. Je näher, desto mehr Beschriftung. Zweimal tippen zoomt auf einen Kasten.
 - **Wegweiser.** Im Einstellungsblatt stehen oben Ein- und Ausgänge (stärkste zuerst, gleiche zusammengefasst). Ein Tipp fährt im Bild zum Nachbarn und wählt ihn, „Zurück“ geht den Weg zurück.
+- **Der Fokus folgt der Auswahl.** Wählen fährt das Bild auf den Knoten und seine direkten Nachbarn, lesbar und passend zur freien Fläche (neben dem Blatt, am Handy darüber); weite Wege mit kurzem Herauszoomen. Ohne Auswahl wieder das ganze Netz. Eine Linie am gewählten Knoten führt zum Knoten am anderen Ende. Ein geöffnetes Bündel bleibt im Blick.
+- Am Handy ist das Einstellungsblatt niedriger (52 % statt 62 % der Höhe), damit über ihm mehr Netz zu sehen ist.
 
 ## [0.10.0] - 2026-12-03
 ### Neu: Gedächtnis kann loslassen
