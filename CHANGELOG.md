@@ -2,6 +2,14 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.11.0] - 2026-12-03
+### Geändert: Netz-Ansicht neu gezeichnet
+- **Graphviz statt Cytoscape.** Das Netz wird mit Graphviz (dot) gelegt, als WebAssembly im Browser (@hpcc-js/wasm-graphviz 1.30.0, Graphviz 16.1.0). Die Linien laufen als weiche Kurven um die Kästen herum statt quer darüber. Lizenzen (Apache-2.0, EPL-2.0) in `frontend/lib/LIZENZEN.md`.
+- **Darstellungsmodell.** Farbe je Knotenart (Frage, Ort, Gedächtnis, Merkmal), kräftige Füllung = gerade Ja bzw. sicher. Linien: grün stützt, orange dagegen, Breite nach Gewicht, blass, wenn sie gerade keine Punkte gibt.
+- **Sensorarten.** Form je Art (Bewegung, Belegung, Tür/Fenster, Person, Messwert, Schalter, sonstige), auch als Zeichen auf den Bündeln und in der Legende. Dafür liefert `homebrain/netz` je Quelle die `klasse` (device_class) mit.
+- **Zoomen mit Stufen.** Mausrad, Ziehen, zwei Finger. Je näher, desto mehr Beschriftung. Zweimal tippen zoomt auf einen Kasten.
+- **Wegweiser.** Im Einstellungsblatt stehen oben Ein- und Ausgänge (stärkste zuerst, gleiche zusammengefasst). Ein Tipp fährt im Bild zum Nachbarn und wählt ihn, „Zurück“ geht den Weg zurück.
+
 ## [0.10.0] - 2026-12-03
 ### Neu: Gedächtnis kann loslassen
 - **Auslöser zum Loslassen (`loslassen`) an Zustandsknoten.** Ein Zustandsknoten merkt sich einen Wert, bis etwas dagegen spricht. Jetzt können Ereignisse die Erinnerung auch löschen: Wird die Bedingung eines Auslösers wahr (Wechsel zu „trifft zu“), steht der Knoten danach auf „weiß nicht“ (alle Werte gleich), mit `nach` auf einem bestimmten Wert. Danach rechnen die Beobachtungen wie gewohnt weiter; ein Auslöser, der an bleibt, löscht nicht immer wieder. Was über verborgene Ursachen bekannt ist, bleibt. Höchstens 10 Auslöser je Knoten. Der Grund lautet dann „Losgelassen: <Auslöser>“.

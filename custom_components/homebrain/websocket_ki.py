@@ -62,7 +62,15 @@ def ws_netz(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
     quellen = {}
     for q in sorted(kern.quellen()):
         st = hass.states.get(q)
-        quellen[q] = None if st is None else {"name": st.name, "zustand": st.state}
+        quellen[q] = (
+            None
+            if st is None
+            else {
+                "name": st.name,
+                "zustand": st.state,
+                "klasse": st.attributes.get("device_class"),
+            }
+        )
     connection.send_result(
         msg["id"],
         {

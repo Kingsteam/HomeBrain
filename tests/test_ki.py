@@ -504,7 +504,9 @@ async def _bereit(hass, setup, monkeypatch) -> None:
     hass.states.async_set(
         "binary_sensor.radar_kinderzimmer", "on", {"friendly_name": "Radar Kinderzimmer Erika"}
     )
-    hass.states.async_set("binary_sensor.tuer_kinderzimmer_erika", "off", {"friendly_name": "Tür Erika"})
+    hass.states.async_set(
+        "binary_sensor.tuer_kinderzimmer_erika", "off", {"friendly_name": "Tür Erika", "device_class": "door"}
+    )
     hass.states.async_set("sensor.handy_erika_ladezustand", "Lädt bei Erika")
     hass.states.async_set("person.erika", "home", {"friendly_name": "Erika Mustermann"})
     hass.states.async_set("binary_sensor.stuhl", "off", {"friendly_name": "Stuhl Erika"})
@@ -589,6 +591,7 @@ async def test_netz_und_bewertung_ueber_websocket(hass, setup, hass_ws_client, m
     assert set(netz["antworten"]) == {"erika_schlaeft", "waldi_ort", "waldi_lage"}
     assert netz["merkmale"]["erika_tuer"]["antwort"] == "off"
     assert netz["quellen"]["binary_sensor.tuer_kinderzimmer_erika"]["name"] == "Tür Erika"
+    assert netz["quellen"]["binary_sensor.tuer_kinderzimmer_erika"]["klasse"] == "door"
     await client.send_json_auto_id(
         {"type": "homebrain/bewertung", "tage": 1, "ablation": True, "kandidaten": True}
     )

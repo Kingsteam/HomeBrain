@@ -56,9 +56,9 @@ function kanten(M) {
     neu(h.quelle, 'k:' + h.frage, 'hinweis', `${pkt(h.punkte)} / ${pkt(h.punkte_nein)}`, { hid: h.id, gruppe: h.gruppe, aus: h.aktiv === false, p: Math.abs(h.punkte) >= Math.abs(h.punkte_nein || 0) ? h.punkte : -(h.punkte_nein || 0), nw });
     (h.nur_wenn || []).forEach((b) => { const bd = b.bedingung || {}, nicht = (String(bd.wert) === 'off') !== (bd.art === 'zustand_nicht'); neu(b.quelle, 'k:' + h.frage, 'nurwenn', nicht ? 'nur wenn nicht' : 'nur wenn', { hid: h.id, aus: h.aktiv === false }); });
   });
-  M.L('orthinweise').forEach((h) => neu(h.quelle, 'k:' + h.ortsfrage, 'orthinweis', `${pkt(h.punkte)} ${wertText(M, h.raum)}`, { hid: h.id, gruppe: h.gruppe, aus: h.aktiv === false }));
+  M.L('orthinweise').forEach((h) => neu(h.quelle, 'k:' + h.ortsfrage, 'orthinweis', `${pkt(h.punkte)} ${wertText(M, h.raum)}`, { hid: h.id, gruppe: h.gruppe, aus: h.aktiv === false, p: h.punkte }));
   M.L('ortsfragen').forEach((o) => (o.ausschluss || []).forEach((a) => neu('schluss.' + a, 'k:' + o.id, 'ausschluss', 'ist schon dort')));
-  M.L('ortsfragen').forEach((o) => (o.weg || []).forEach((b) => neu(b.quelle, 'k:' + o.id, 'weg', b.punkte === null || b.punkte === undefined ? 'weg' : pkt(b.punkte) + ' weg')));
+  M.L('ortsfragen').forEach((o) => (o.weg || []).forEach((b) => neu(b.quelle, 'k:' + o.id, 'weg', b.punkte === null || b.punkte === undefined ? 'weg' : pkt(b.punkte) + ' weg', { p: b.punkte === null || b.punkte === undefined ? -3 : -Math.abs(b.punkte) })));
   M.L('merkmale').forEach((m) => {
     if (m.art === 'uhrzeit') return;
     const teile = m.art === 'mindestens' || m.art === 'folge' ? m.teile || [] : [{ quelle: m.quelle }];
@@ -66,10 +66,10 @@ function kanten(M) {
   });
   M.L('zustaende').forEach((z) => {
     (z.tore || []).forEach((t) => neu(t.quelle, 'k:' + z.id, 'tor', 'Tor'));
-    (z.beobachtungen || []).forEach((b) => neu(b.quelle, 'k:' + z.id, 'beobachtung', `${Math.round(b.trifft * 100)} / ${Math.round(b.sonst * 100)} %`, { bid: b.id, aus: b.aktiv === false }));
+    (z.beobachtungen || []).forEach((b) => neu(b.quelle, 'k:' + z.id, 'beobachtung', `${Math.round(b.trifft * 100)} / ${Math.round(b.sonst * 100)} %`, { bid: b.id, aus: b.aktiv === false, p: Math.log(Math.max(0.001, b.trifft) / Math.max(0.001, b.sonst)) }));
     (z.loslassen || []).forEach((x) => neu(x.quelle, 'k:' + z.id, 'loslassen', x.nach ? 'lässt los: ' + wertText(M, x.nach) : 'lässt los', { aus: x.aktiv === false, p: -1 }));
   });
-  M.L('anker').forEach((a) => neu(a.quelle, 'k:' + a.knoten, 'anker', 'sicher'));
+  M.L('anker').forEach((a) => neu(a.quelle, 'k:' + a.knoten, 'anker', 'sicher', { p: 6 }));
   return k;
 }
 
@@ -191,17 +191,43 @@ function netzGraf(D, M, K) {
 }
 /* Das Netz als zoombarer Graf. Graphviz (dot) ordnet die Knoten in Stufen und führt die Linien als Kurven um die Kästen herum;
    vNetz liefert nur den Rahmen mit Leiste und Legende, das Element legt das Bild danach in den Platzhalter (siehe _netzBau).
-   Sensoren stehen gebündelt vor ihrem Knoten. Farben kommen über CSS-Klassen aus dem Thema. */
+   Darstellungsmodell: Die Farbe eines Kastens sagt seine Art (Frage, Ort, Gedächtnis, Merkmal), kräftig gefüllt heißt „gerade Ja“
+   bzw. „sicher“. Linien: grün stützt, orange spricht dagegen; je dicker, desto mehr Gewicht; blass, wenn sie gerade nichts gibt.
+   Sensoren: Die Form sagt die Art (Bewegung, Tür …), die Füllung, was sie gerade gibt. Farben kommen über CSS-Klassen aus dem Thema. */
 const LIB = '/homebrain_frontend/lib/';
 const GV_DATEI = 'graphviz-1.30.0.js';
 const NZ_ARTEN = [['frage', 'Fragen'], ['ortsfrage', 'Orte'], ['zustand', 'Gedächtnis'], ['merkmal', 'Merkmale'], ['sensor', 'Sensoren']];
+/* Sensorarten: Name, Form in Graphviz, Zeichen für Bündel und Legende. */
+const SENSOR_ARTEN = {
+  bewegung: ['Bewegung, Anwesenheit', 'circle', '●'],
+  belegung: ['Platz oder Bett belegt', 'box', '■'],
+  tuer: ['Tür, Fenster, Schloss', 'diamond', '◆'],
+  person: ['Person, Tracker', 'invtriangle', '▼'],
+  messwert: ['Messwert', 'triangle', '▲'],
+  schalter: ['Schalter, Helfer', 'star', '★'],
+  sonst: ['Sonstige', 'doublecircle', '◎'],
+};
+function sensorArt(e, q) {
+  const dom = String(e).split('.')[0], k = String((q && q.klasse) || ''), n = String((q && q.name) || e).toLowerCase();
+  if (dom === 'person' || dom === 'device_tracker') return 'person';
+  if (['sensor', 'number', 'input_number'].includes(dom)) return 'messwert';
+  if (dom === 'lock' || /^(door|window|opening|garage_door|lock)$/.test(k) || /tür|tuer|fenster|schloss/.test(n)) return 'tuer';
+  if (/belegt|bett|liegeplatz|sitz|korb/.test(n) || k === 'pressure') return 'belegung';
+  if (/^(motion|occupancy|presence|moving)$/.test(k) || /bewegung|anwesenheit|präsenz|praesenz/.test(n)) return 'bewegung';
+  if (['input_boolean', 'input_select', 'switch', 'light', 'media_player', 'schedule', 'timer'].includes(dom)) return 'schalter';
+  return 'sonst';
+}
+/* Linienbreite aus dem Gewicht (Punkte; 3 Punkte sind schon 95 %). */
+const nzBreite = (p) => (p === undefined || p === null || Number.isNaN(p) ? 1.2 : 0.7 + Math.min(4.8, Math.abs(p) * 0.6));
 let gvLaden = null;
 function ladeGv() {
   gvLaden = gvLaden || import(LIB + GV_DATEI).then((m) => m.Graphviz.load()).catch((err) => { gvLaden = null; throw err; });
   return gvLaden;
 }
 function netzD(D, U) { return U.vorschau ? { ...D, vorschau: true, netz: { ...D.netz, regelwerk: U.vorschau } } : D; }
-const nzZust = (U) => (U.netz = U.netz || { suche: '', aus: [], einzeln: false, auf: [], richtung: 'LR', fokus: false });
+const nzZust = (U) => (U.netz = U.netz || { suche: '', aus: [], einzeln: false, auf: [], richtung: 'LR', fokus: false, pfad: [] });
+/* Den bisherigen Knoten auf den Weg legen, damit „Zurück“ ihn wiederfindet. */
+function nzSchritt(U) { const N = nzZust(U), w = U.wahl; if (w && w.typ !== 'kante') N.pfad = [...(N.pfad || []), { typ: w.typ, id: w.id }].slice(-30); }
 /* Alles, was ein Knoten (auch über Umwege) braucht und was auf ihm aufbaut. */
 function umfeld(li, id) {
   const ein = new Set([id]), aus = new Set([id]);
@@ -209,48 +235,54 @@ function umfeld(li, id) {
   return new Set([...ein, ...aus]);
 }
 function netzElemente(D, U) {
-  const N = nzZust(U), DD = netzD(D, U), M = modell(DD.netz), K = kanten(M), { liste, li } = netzGraf(DD, M, K), Q = (DD.netz && DD.netz.quellen) || {};
+  const N = nzZust(U), DD = netzD(D, U), M = modell(DD.netz), K = kanten(M), { liste, li } = netzGraf(DD, M, K), Q = (DD.netz && DD.netz.quellen) || {}, A = (DD.netz && DD.netz.antworten) || {};
   const aus = new Set(N.aus), w = U.vorschau ? null : U.wahl;
   let sicht = liste.filter((o) => !aus.has(o.kl));
   if (N.fokus && w && (w.typ === 'knoten' || w.typ === 'merkmal')) { const f = umfeld(li, (w.typ === 'merkmal' ? 'm:' : 'k:') + w.id); sicht = sicht.filter((o) => f.has(o.id)); }
-  const da = new Set(sicht.map((o) => o.id)), els = [], sensorDa = new Map(), RANG = ['pos', 'neg', 'unb', 'ruht', 'null', 'aus'];
-  const zeilen = (t, n) => Math.max(1, Math.ceil(String(t || '').length / n));
+  const da = new Set(sicht.map((o) => o.id)), els = [], sensorDa = new Map(), arten = new Set(), RANG = ['pos', 'neg', 'unb', 'ruht', 'null', 'aus'];
   sicht.forEach((o) => {
     const unb = /^weiß nicht|^neu,/.test(o.st), ab = o.st === 'abgeschaltet';
-    els.push({ group: 'nodes', data: { id: o.id, typ: o.typ, wid: o.wid, art: o.kl, label: o.name + '\n' + o.st, h: 14 + Math.min(3, zeilen(o.name, 27)) * 15 + zeilen(o.st, 30) * 14, info: `${o.name}: ${o.st}`, such: o.name + ' ' + o.wid }, classes: `kn ${o.kl}${o.z ? ' ja' : ''}${unb ? ' unb' : ''}${ab ? ' aus' : ''}` });
+    els.push({ group: 'nodes', data: { id: o.id, typ: o.typ, wid: o.wid, art: o.kl, label: o.name + '\n' + o.st, info: `${o.name}: ${o.st}`, such: o.name + ' ' + o.wid }, classes: `kn ${o.kl}${o.z ? ' ja' : ''}${unb ? ' unb' : ''}${ab ? ' aus' : ''}` });
   });
   li.forEach((k) => {
     if (!da.has(k.von) || !da.has(k.nach)) return;
     const text = k.typ === 'nurwenn' ? k.label + (k.n > 1 ? ` (${k.n})` : '') : k.label || (k.typ === 'eingang' ? '' : k.typ === 'tor' ? 'Tor' : '');
-    els.push({ group: 'edges', data: { id: 'e:' + k.id, source: k.von, target: k.nach, label: text, hid: k.hid || '', typ: k.typ, breite: k.typ === 'hinweis' ? 1.2 + Math.min(3, Math.abs(k.p || 0) / 2.5) : 1.4, info: text ? `Verbindung: ${text}` : '' }, classes: `ka ${k.typ}${k.p < 0 ? ' neg' : k.p > 0 ? ' pos' : ''}${k.aus ? ' aus' : ''}` });
+    /* Gibt die Kante gerade Punkte? Dann kräftig, sonst blass. */
+    const live = k.hid && ((A[k.nach.slice(2)] || {}).hinweise || []).find((b) => b.id === k.hid);
+    const jetzt = live ? (live.ruht || !live.punkte ? ' still' : ' wirkt') : '';
+    const was = live ? (live.ruht ? ', ruht gerade' : live.punkte ? `, gibt gerade ${pkt(live.punkte)}` : ', gibt gerade nichts') : '';
+    els.push({ group: 'edges', data: { id: 'e:' + k.id, source: k.von, target: k.nach, label: text, hid: k.hid || '', typ: k.typ, breite: nzBreite(k.p), info: text ? `Verbindung: ${text}${was}` : '' }, classes: `ka ${k.typ}${k.p < 0 ? ' neg' : k.p > 0 ? ' pos' : ''}${k.aus ? ' aus' : ''}${jetzt}` });
   });
   if (!aus.has('sensor')) sicht.forEach((o) => {
     if (!o.punkte.length) return;
+    o.punkte.forEach((p) => { p.art = sensorArt(p.e, Q[p.e]); arten.add(p.art); });
     if (N.einzeln || N.auf.includes(o.id)) {
       o.punkte.forEach((p, i) => {
         const sid = 's:' + p.e, name = (Q[p.e] && Q[p.e].name) || p.e;
-        /* Ein Sensor für mehrere Knoten steht nur einmal da; seine Farbe zeigt das Stärkste, was er gerade gibt. */
-        const alt = sensorDa.get(sid);
-        if (!alt) { const n = { group: 'nodes', data: { id: sid, typ: 'sensor', e: p.e, hid: p.k.hid || '', label: name, info: p.titel, such: name + ' ' + p.e, cls: p.cls }, classes: `sensor ${p.cls}` }; sensorDa.set(sid, n); els.push(n); }
-        else if (RANG.indexOf(p.cls) < RANG.indexOf(alt.data.cls)) { alt.data.cls = p.cls; alt.classes = `sensor ${p.cls}`; alt.data.info += '; ' + p.titel; }
+        /* Ein Sensor für mehrere Knoten steht nur einmal da; seine Füllung zeigt das Stärkste, was er gerade gibt. */
+        const alt = sensorDa.get(sid), kl = (c) => `sensor ${p.art} ${c}`;
+        if (!alt) { const n = { group: 'nodes', data: { id: sid, typ: 'sensor', e: p.e, art: p.art, hid: p.k.hid || '', label: name, info: `${SENSOR_ARTEN[p.art][0]}: ${p.titel}`, such: name + ' ' + p.e, cls: p.cls }, classes: kl(p.cls) }; sensorDa.set(sid, n); els.push(n); }
+        else if (RANG.indexOf(p.cls) < RANG.indexOf(alt.data.cls)) { alt.data.cls = p.cls; alt.classes = kl(p.cls); alt.data.info += '; ' + p.titel; }
         else alt.data.info += '; ' + p.titel;
-        els.push({ group: 'edges', data: { id: `se:${o.id}:${i}`, source: sid, target: o.id, label: p.k.label || '', hid: p.k.hid || '', typ: 'sensor', breite: 1, info: p.titel }, classes: `sk ${p.cls}${p.k.typ === 'loslassen' ? ' loslassen' : ''}` });
+        const wirkt = p.cls === 'pos' || p.cls === 'neg' ? ' wirkt' : ' still';
+        els.push({ group: 'edges', data: { id: `se:${o.id}:${i}`, source: sid, target: o.id, label: p.k.label || '', hid: p.k.hid || '', typ: 'sensor', breite: nzBreite(p.k.p), info: p.titel }, classes: `sk ${p.cls}${p.k.typ === 'loslassen' ? ' loslassen' : ''}${wirkt}` });
       });
     } else {
       const n = (c) => o.punkte.filter((p) => p.cls === c).length, teile = [n('pos') && `${n('pos')} dafür`, n('neg') && `${n('neg')} dagegen`].filter(Boolean).join(', ');
-      els.push({ group: 'nodes', data: { id: 'b:' + o.id, typ: 'buendel', ziel: o.id, label: `${o.punkte.length} Sensor${o.punkte.length > 1 ? 'en' : ''}`, hids: ' ' + o.punkte.map((p) => p.k.hid || '').join(' ') + ' ', such: o.punkte.map((p) => ((Q[p.e] && Q[p.e].name) || '') + ' ' + p.e).join(' '), info: `${o.punkte.length} Sensoren für „${o.name}“${teile ? ' (' + teile + ')' : ''}. Anklicken zeigt sie einzeln.` }, classes: `buendel${n('pos') ? ' pos' : ''}${n('neg') ? ' neg' : ''}` });
-      els.push({ group: 'edges', data: { id: 'be:' + o.id, source: 'b:' + o.id, target: o.id, label: '', hid: '', typ: 'buendel', breite: 1, info: '' }, classes: 'bk' });
+      const zeichen = Object.keys(SENSOR_ARTEN).map((a) => SENSOR_ARTEN[a][2].repeat(o.punkte.filter((p) => p.art === a).length)).join('').slice(0, 12);
+      els.push({ group: 'nodes', data: { id: 'b:' + o.id, typ: 'buendel', ziel: o.id, label: `${o.punkte.length} Sensor${o.punkte.length > 1 ? 'en' : ''}\n${zeichen}`, hids: ' ' + o.punkte.map((p) => p.k.hid || '').join(' ') + ' ', such: o.punkte.map((p) => ((Q[p.e] && Q[p.e].name) || '') + ' ' + p.e).join(' '), info: `${o.punkte.length} Sensoren für „${o.name}“${teile ? ' (' + teile + ')' : ''}. Anklicken zeigt sie einzeln.` }, classes: `buendel${n('pos') ? ' pos' : ''}${n('neg') ? ' neg' : ''}` });
+      els.push({ group: 'edges', data: { id: 'be:' + o.id, source: 'b:' + o.id, target: o.id, label: '', hid: '', typ: 'buendel', breite: 1, info: '' }, classes: `bk${n('pos') || n('neg') ? ' wirkt' : ' still'}` });
     }
   });
   els.forEach((e) => { if (e.data.typ === 'sensor' && els.filter((x) => x.data.source === e.data.id).length > 1) e.data.hid = ''; });
-  return { els, knoten: liste.length, sichtbar: sicht.length, verbindungen: li.length, sensoren: liste.reduce((s, o) => s + o.punkte.length, 0) };
+  return { els, arten, knoten: liste.length, sichtbar: sicht.length, verbindungen: li.length, sensoren: liste.reduce((s, o) => s + o.punkte.length, 0) };
 }
 function vNetz(D, U) {
   const N = nzZust(U), vorschau = U.vorschau ? '<p class="hinweis">Vorschau des Vorschlags aus dem KI-Dialog, noch nicht übernommen. Neue Knoten zeigen noch keine Antwort.</p><div class="knoepfe"><button class="k haupt" data-a="vorschau-ende">Zurück zum Gespräch</button></div>' : '';
   const g = netzElemente(D, U);
   if (!g.knoten) return `<section class="karte">${leer('Das Regelwerk ist leer. Unter „KI-Dialog“ lässt sich ein Anfang finden.')}</section>`;
   const w = U.vorschau ? null : U.wahl, knotenGewaehlt = w && (w.typ === 'knoten' || w.typ === 'merkmal');
-  const art = NZ_ARTEN.map(([id, t]) => `<button class="nz-art" data-a="nz-art" data-id="${id}" aria-pressed="${!N.aus.includes(id)}">${t}</button>`).join('');
+  const art = NZ_ARTEN.map(([id, t]) => `<button class="nz-art nz-${id}" data-a="nz-art" data-id="${id}" aria-pressed="${!N.aus.includes(id)}">${t}</button>`).join('');
   const leiste = `<div class="nz-leiste">
       <input type="search" id="nz-suche" data-nz="suche" value="${esc(N.suche)}" placeholder="Knoten oder Sensor suchen" aria-label="Im Netz suchen">
       <span class="nz-gruppe" role="group" aria-label="Zeigen">${art}</span>
@@ -258,11 +290,15 @@ function vNetz(D, U) {
       <button class="k${N.fokus ? ' haupt' : ''}" data-a="nz-fokus"${knotenGewaehlt || N.fokus ? '' : ' disabled'} title="Nur zeigen, worauf der gewählte Knoten aufbaut und was ihn nutzt">${N.fokus ? 'Ganzes Netz' : 'Nur Umfeld'}</button>
       <button class="k" data-a="nz-richtung" title="Leserichtung umschalten">${N.richtung === 'LR' ? 'Von oben nach unten' : 'Von links nach rechts'}</button></span>
       <span class="nz-gruppe nz-zoom"><button class="k" data-a="nz-zoom" data-id="1.25" aria-label="Vergrößern">+</button><button class="k" data-a="nz-zoom" data-id="0.8" aria-label="Verkleinern">−</button><button class="k" data-a="nz-fit">Alles zeigen</button></span></div>`;
-  const legende = `<div class="legende"><span><i class="lg-kn"></i>Frage</span><span><i class="lg-kn lg-ort"></i>Ort</span><span><i class="lg-kn lg-zust"></i>Gedächtnis</span><span><i class="lg-kn lg-mm"></i>Merkmal</span><span><i class="lg-kn lg-ja"></i>gerade „Ja“ bzw. sicher</span><span><i class="lg-kn lg-unb"></i>weiß nicht</span><span><i class="lg-pos"></i>stützt</span><span><i class="lg-neg"></i>spricht dagegen</span><span><i class="lg-nw"></i>nur wenn</span><span><i class="lg-los"></i>lässt los</span><span><b class="sp sp-pos"></b>Sensor dafür</span><span><b class="sp sp-neg"></b>dagegen</span><span><b class="sp sp-null"></b>gibt nichts</span><span><b class="sp sp-unb"></b>weiß nicht</span></div>`;
+  const sensoren = Object.keys(SENSOR_ARTEN).filter((a) => g.arten.has(a)).map((a) => `<span><b class="sz">${SENSOR_ARTEN[a][2]}</b>${esc(SENSOR_ARTEN[a][0])}</span>`).join('');
+  const legende = `<div class="legende" aria-label="Legende">
+      <div><em>Kästen</em><span><i class="lg-kn lg-frage"></i>Frage</span><span><i class="lg-kn lg-ort"></i>Ort</span><span><i class="lg-kn lg-zust"></i>Gedächtnis</span><span><i class="lg-kn lg-mm"></i>Merkmal</span><span><i class="lg-kn lg-frage lg-ja"></i>kräftig: gerade „Ja“ bzw. sicher</span><span><i class="lg-kn lg-unb"></i>weiß nicht</span></div>
+      <div><em>Linien</em><span><i class="lg-pos"></i>stützt</span><span><i class="lg-neg"></i>spricht dagegen</span><span><i class="lg-dick"></i>dicker: mehr Gewicht</span><span><i class="lg-pos lg-still"></i>blass: gibt gerade nichts</span><span><i class="lg-nw"></i>nur wenn</span><span><i class="lg-los"></i>lässt los</span></div>
+      ${sensoren ? `<div><em>Sensoren</em>${sensoren}<span><b class="sp sp-pos"></b>dafür</span><span><b class="sp sp-neg"></b>dagegen</span><span><b class="sp sp-null"></b>gibt nichts</span><span><b class="sp sp-unb"></b>weiß nicht</span></div>` : ''}</div>`;
   return `<div class="netz-layout"><section class="karte"><header><h2>Schlussnetz</h2><small>${g.knoten} Knoten${g.sichtbar < g.knoten ? `, ${g.sichtbar} gezeigt` : ''}, ${g.verbindungen} Verbindungen, ${g.sensoren} Sensoren</small></header>
     <div class="karte-in">${vorschau}${leiste}
     <div id="cy-platz" class="nz-graf" role="img" aria-label="Netzgrafik. Ziehen verschiebt, Mausrad oder zwei Finger zoomen. Die Suche mit Eingabetaste fährt zu den Treffern."><p class="leer">Netz wird gezeichnet …</p></div>
-    <p class="nz-info klein" id="nz-info" aria-live="polite">Knoten anklicken: Einstellungen. Sensor-Bündel anklicken: Sensoren einzeln. Ziehen verschiebt, Mausrad zoomt.</p>
+    <p class="nz-info klein" id="nz-info" aria-live="polite">Kasten anklicken: Einstellungen und Wege zu den Nachbarn. Zweimal tippen: heranzoomen. Bündel anklicken: Sensoren einzeln. Je näher, desto mehr Beschriftung.</p>
     ${legende}
     <details class="hilfe" id="netz-hilfe"><summary>So wird gerechnet</summary><p class="klein">Jede Kante gibt Punkte von −10 bis +10: einen Wert, wenn die Quelle zutrifft, und einen, wenn sie nicht zutrifft. „Weiß nicht“ gibt nie Punkte. Die Summe wird zur Wahrscheinlichkeit: 0 Punkte sind 50 %, +3 sind 95 %, −3 sind 5 %. Gestrichelt: zählt nur, wenn der Knoten davor zutrifft.</p></details>
     </div></section>
@@ -285,10 +321,10 @@ function netzDot(els, richtung) {
   els.forEach((e, i) => {
     const d = e.data, k = e.classes;
     if (e.group === 'nodes') {
-      if (d.typ === 'sensor') z.push(`${q(d.id)} [id="n${i}", class=${q(k)}, shape=circle, width=0.17, fixedsize=true, label="", xlabel=${q(umbruch(d.label, 24))}, fontsize=8.5];`);
+      if (d.typ === 'sensor') { const f = (SENSOR_ARTEN[d.art] || SENSOR_ARTEN.sonst)[1], gr = f === 'star' ? 0.28 : f === 'box' ? 0.16 : 0.2; z.push(`${q(d.id)} [id="n${i}", class=${q(k)}, shape=${f}, width=${gr}, height=${gr}, fixedsize=true, label="", xlabel=${q(umbruch(d.label, 24))}, fontsize=8.5];`); }
       else if (d.typ === 'buendel') z.push(`${q(d.id)} [id="n${i}", class=${q(k)}, label=${q(d.label)}, width=1.0, height=0.3, fontsize=9];`);
       else {
-        const art = d.art === 'merkmal' ? ', style="filled,diagonals", width=2.4' : d.art === 'ortsfrage' ? ', shape=cds' : '';
+        const art = d.art === 'merkmal' ? ', style=filled, width=2.4' : d.art === 'ortsfrage' ? ', shape=cds' : '';
         z.push(`${q(d.id)} [id="n${i}", class=${q(k)}, label=${q(umbruch(d.label, 30))}${art}];`);
       }
     } else {
@@ -302,10 +338,28 @@ function netzDot(els, richtung) {
 function regler(e, text, wert, min, max, step, anz) { return `<div class="regler"><label for="r-${e}">${esc(text)}<output id="o-${e}">${esc(anz)}</output></label><input type="range" id="r-${e}" data-e="${e}" min="${min}" max="${max}" step="${step}" value="${esc(wert)}"></div>`; }
 function zahlFeld(e, text, wert, einheit, step) { return `<div class="feld"><label class="fl" for="n-${e}">${esc(text)}</label><span class="mit-einheit"><input type="number" id="n-${e}" data-e="${e}" value="${esc(wert)}" step="${step || 1}">${einheit ? `<span>${esc(einheit)}</span>` : ''}</span></div>`; }
 const SCHLUSS = (U) => `<div class="knoepfe"><button class="k haupt" data-a="uebernehmen"${U.laeuft ? ' disabled' : ''}>Übernehmen</button><button class="k" data-a="pruefen"${U.laeuft ? ' disabled' : ''}>${U.laeuft ? 'Rechnet …' : 'Prüfen (Nachrechner, 7 Tage)'}</button><button class="k leise" data-a="schliessen">Schließen</button></div>`;
+/* Ein- und Ausgänge eines Knotens als Wegweiser: Ein Tipp fährt zum Nachbarn und wählt ihn.
+   Stärkste Verbindungen zuerst; die Farbe sagt, ob sie stützt oder dagegen spricht. */
 function kListe(titel, ks, M, raus, Q) {
   if (!ks.length) return '';
   const nm = (id) => { const t = id.slice(0, 1), w = id.slice(2); return t === 'q' ? (Q && Q[w] && Q[w].name) || w : M.namen[w] || w; };
-  return `<h4>${titel}</h4><ul class="kliste">${ks.map((k) => `<li><span>${esc(nm(raus ? k.nach : k.von))}</span><span>${esc(k.label || (k.typ === 'eingang' ? 'Eingang' : k.typ))}</span></li>`).join('')}</ul>`;
+  /* Gleiche Ziele mit gleicher Beschriftung (etwa mehrmals „nur wenn“) nur einmal, mit Anzahl. */
+  const je = new Map();
+  ks.forEach((k) => { const ziel = raus ? k.nach : k.von, wert = k.label || (k.typ === 'eingang' ? 'Eingang' : k.typ), sch = ziel + '|' + wert, alt = je.get(sch); if (alt) alt.n++; else je.set(sch, { k, ziel, wert, n: 1 }); });
+  const sortiert = [...je.values()].sort((a, b) => Math.abs(b.k.p || 0) - Math.abs(a.k.p || 0));
+  const zeile = ({ k, ziel, wert: w0, n }) => {
+    const sensor = ziel.startsWith('q:'), wert = w0 + (n > 1 ? ` (${n})` : '');
+    return `<li><button class="nz-geh" data-a="nz-geh" data-id="${esc(ziel)}" title="Hinfahren und wählen"><span class="pf" aria-hidden="true">${raus ? '→' : '←'}</span><span class="nm">${sensor ? `<b class="sz">${SENSOR_ARTEN[sensorArt(ziel.slice(2), Q && Q[ziel.slice(2)])][2]}</b> ` : ''}${esc(nm(ziel))}</span><span class="gw${k.p > 0 ? ' pos' : k.p < 0 ? ' neg' : ''}">${esc(wert)}</span></button></li>`;
+  };
+  const vorn = sortiert.slice(0, 6), rest = sortiert.slice(6);
+  return `<h4>${titel} (${sortiert.length})</h4><ul class="kliste nav">${vorn.map(zeile).join('')}</ul>${rest.length ? `<details class="mehr"><summary>${rest.length} weitere</summary><ul class="kliste nav">${rest.map(zeile).join('')}</ul></details>` : ''}`;
+}
+/* Zurück auf dem Weg, den man über die Wegweiser gegangen ist. */
+function nzZurueck(U, M, Q) {
+  const p = nzZust(U).pfad || [];
+  if (!p.length) return '';
+  const l = p[p.length - 1], name = l.typ === 'quelle' ? (Q[l.id] && Q[l.id].name) || l.id : M.namen[l.id] || l.id;
+  return `<div class="nz-weg"><button class="k leise" data-a="nz-zurueck">← Zurück zu „${esc(name)}“</button><small>${p.length} Schritt${p.length > 1 ? 'e' : ''}</small></div>`;
 }
 function vEditor(D, U, M, K) {
   const w = U.wahl, Q = (D.netz && D.netz.quellen) || {}, qn = (id) => kiQuelleName(D, id);
@@ -314,9 +368,10 @@ function vEditor(D, U, M, K) {
   const json = (o) => `<details class="json"><summary>Als JSON ansehen</summary><pre>${esc(JSON.stringify(o, null, 1))}</pre></details>`;
   const zu = `<div class="knoepfe"><button class="k leise" data-a="schliessen">Schließen</button></div>`;
   const E = U.entwurf, vgl = E && E.vergleich ? `<h4>Nachrechner, letzte 7 Tage</h4>${vergleichTabelle(M, E.vergleich, E.knoten)}` : E && E.fehler ? `<p class="hinweis schlecht">${esc(E.fehler)}</p>` : '';
+  const zurueck = nzZurueck(U, M, Q);
   if (w.typ === 'quelle') {
     const q = ((D.netz && D.netz.quellen) || {})[w.id];
-    return `<h4>Sensor</h4><h3 title="${esc(w.id)}">${esc((q && q.name) || w.id)}</h3><p>${q ? 'Zustand: ' + esc(q.zustand) : 'Diese Quelle gibt es in Home Assistant nicht.'}</p>${kListe('Geht ein in', K.filter((k) => k.von === 'q:' + w.id), M, true, Q)}<p class="klein">Gesundheit und Bewertung stehen unter „Messpunkte“.</p>${zu}`;
+    return `${zurueck}<h4>Sensor: ${esc(SENSOR_ARTEN[sensorArt(w.id, q)][0])}</h4><h3 title="${esc(w.id)}">${esc((q && q.name) || w.id)}</h3><p>${q ? 'Zustand: ' + esc(q.zustand) : 'Diese Quelle gibt es in Home Assistant nicht.'}</p>${kListe('Geht ein in', K.filter((k) => k.von === 'q:' + w.id), M, true, Q)}<p class="klein">Gesundheit und Bewertung stehen unter „Messpunkte“.</p>${zu}`;
   }
   if (w.typ === 'kante') {
     const h = M.L('hinweise').find((x) => x.id === w.id);
@@ -330,7 +385,7 @@ function vEditor(D, U, M, K) {
       : `<div class="feld"><label class="fl" for="s-nw">Voraussetzung: Diese Kante zählt nur, wenn …</label><select id="s-nw" data-e="nw">${opt('', 'immer (keine Voraussetzung)')}${wahl.map(([q, n]) => opt(q + '|on', `„${n}“ zutrifft`) + opt(q + '|off', `„${n}“ nicht zutrifft`)).join('')}</select><p class="klein">So wird aus Knoten ein Netz: Erst wenn der andere Knoten zutrifft, ist dieser Messpunkt interessant. Sonst ruht die Kante. Je sicherer der andere Knoten, desto mehr zählt sie.</p></div>`;
     const weg = U.weg === h.id ? `<div class="rueck"><span>Kante wirklich entfernen?</span><button class="k" data-a="kante-weg" data-id="${esc(h.id)}" data-ja="1">Ja, entfernen</button><button class="k leise" data-a="kante-weg" data-id="">Nein</button></div>` : `<div class="knoepfe"><button class="k leise" data-a="kante-weg" data-id="${esc(h.id)}">Kante entfernen</button></div>`;
     const zahl = h.bedingung && (h.bedingung.art === 'zahl_ueber' || h.bedingung.art === 'zahl_unter');
-    return `<h4>Kante</h4><p class="weg">Von <b>${esc(h.name || qn(h.quelle))}</b> nach <b>${esc(M.namen[h.frage] || h.frage)}</b></p><p class="klein" title="${esc(h.quelle)}">Quelle: ${esc(qn(h.quelle))}</p>
+    return `${zurueck}<h4>Kante</h4><p class="weg">Von <b>${esc(h.name || qn(h.quelle))}</b> nach <b>${esc(M.namen[h.frage] || h.frage)}</b></p><p class="klein" title="${esc(h.quelle)}">Quelle: ${esc(qn(h.quelle))}</p>
       ${regler('punkte', 'Punkte, wenn es zutrifft', f.punkte, -10, 10, 0.5, pkt(f.punkte))}
       ${regler('punkte_nein', 'Punkte, wenn es nicht zutrifft', f.punkte_nein, -10, 10, 0.5, pkt(f.punkte_nein))}
       <div class="feld"><label class="fl" for="t-gruppe">Gruppe (in einer Gruppe zählt nur die stärkste Kante)</label><input type="text" id="t-gruppe" data-e="gruppe" list="gruppen" value="${esc(f.gruppe || '')}" placeholder="keine Gruppe"><datalist id="gruppen">${gruppen.map((g) => `<option value="${esc(g)}">`).join('')}</datalist></div>
@@ -350,27 +405,28 @@ function vEditor(D, U, M, K) {
     if (m.art === 'uhrzeit') mitte += `<p>Von ${esc(m.von)} bis ${esc(m.bis)}${(m.tage || []).length ? ', nur an ' + m.tage.map((t) => ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][t]).join(', ') : ''}</p>`;
     if (m.innerhalb_s) mitte += `<p class="klein">Zeitfenster: ${dauer(m.innerhalb_s)}</p>`;
     if (m.nachwirkung_s) mitte += `<p class="klein">Wirkt nach: ${dauer(m.nachwirkung_s)}</p>`;
-    return `<h4>Merkmal: ${esc(ARTEN[m.art] || m.art)}</h4><h3>${esc(m.name || m.id)}</h3><p class="klein">Kennung <code>${esc(m.id)}</code> · Jetzt: ${esc(s.grund || 'unbekannt')}</p>${mitte}
-      ${kListe('Eingänge', K.filter((k) => k.nach === 'm:' + m.id), M, false, Q)}${kListe('Wird verwendet von', K.filter((k) => k.von === 'm:' + m.id), M, true, Q)}${json(m)}${zu}`;
+    return `${zurueck}<h4>Merkmal: ${esc(ARTEN[m.art] || m.art)}</h4><h3>${esc(m.name || m.id)}</h3><p class="klein">Kennung <code>${esc(m.id)}</code> · Jetzt: ${esc(s.grund || 'unbekannt')}</p>${mitte}
+      ${kListe('Eingänge', K.filter((k) => k.nach === 'm:' + m.id), M, false, Q)}${kListe('Ausgänge: wird verwendet von', K.filter((k) => k.von === 'm:' + m.id), M, true, Q)}${json(m)}${zu}`;
   }
   const n = M.knoten(w.id), art = M.art[w.id];
   if (!n) return `<p>Diesen Knoten gibt es nicht mehr.</p>${zu}`;
-  const kopf = `<h4>${art === 'frage' ? 'Frage: Ja oder Nein' : art === 'ortsfrage' ? 'Ortsfrage: in welchem Raum' : 'Zustandsknoten: genau ein Wert gilt'}</h4><h3>${esc(n.name || n.id)}</h3><p class="klein">Kennung <code>${esc(n.id)}</code></p>`;
-  const listen = kListe('Eingänge', K.filter((k) => k.nach === 'k:' + n.id), M, false, Q) + kListe('Wird verwendet von', K.filter((k) => k.von === 'k:' + n.id), M, true, Q);
+  const kopf = `${zurueck}<h4>${art === 'frage' ? 'Frage: Ja oder Nein' : art === 'ortsfrage' ? 'Ortsfrage: in welchem Raum' : 'Zustandsknoten: genau ein Wert gilt'}</h4><h3>${esc(n.name || n.id)}</h3><p class="klein">Kennung <code>${esc(n.id)}</code></p>`;
+  const listen = kListe('Eingänge', K.filter((k) => k.nach === 'k:' + n.id), M, false, Q) + kListe('Ausgänge: wird verwendet von', K.filter((k) => k.von === 'k:' + n.id), M, true, Q);
+  const wege = listen ? `<div class="wege">${listen}</div>` : '';
   if (art === 'frage' && E) {
     const f = E.f, beide = f.kosten_falsch_ja > 0 && f.kosten_falsch_nein > 0;
     const grenze = beide ? Math.min(98, Math.max(2, Math.round((100 * f.kosten_falsch_ja) / (f.kosten_falsch_ja + f.kosten_falsch_nein) + 5))) : n.kippen_ja;
-    return `${kopf}${regler('startwert', 'Grundannahme ohne jeden Hinweis', f.startwert, -6, 6, 0.5, pkt(f.startwert))}
+    return `${kopf}${wege}${regler('startwert', 'Grundannahme ohne jeden Hinweis', f.startwert, -6, 6, 0.5, pkt(f.startwert))}
       <p class="klein">Welcher Fehler ist schlimmer? Sind beide Werte über 0, ergibt sich daraus, ab wann die Antwort auf Ja springt. 0 = feste Grenzen (${esc(n.kippen_ja)} % / ${esc(n.kippen_nein)} %).</p>
       ${regler('kosten_falsch_ja', 'Ein falsches Ja kostet', f.kosten_falsch_ja, 0, 10, 1, zz(f.kosten_falsch_ja))}
       ${regler('kosten_falsch_nein', 'Ein falsches Nein kostet', f.kosten_falsch_nein, 0, 10, 1, zz(f.kosten_falsch_nein))}
       <p class="klein" id="grenze-text">Ja ab ${esc(grenze)} %.</p>
       ${zahlFeld('mindestdauer_s', 'Antwort wechselt erst, wenn sie so lange gilt', f.mindestdauer_s, 'Sekunden', 5)}
-      ${vgl}${SCHLUSS(U)}${verknFeld(M, K, n.id)}${listen}${json(n)}`;
+      ${vgl}${SCHLUSS(U)}${verknFeld(M, K, n.id)}${json(n)}`;
   }
   if (art === 'zustand' && E) {
     const wege = Object.keys(n.wege || {}).map((von) => `<span class="chip">${esc(von)} → ${esc((n.wege[von] || []).join(', ') || 'nirgends')}</span>`).join('');
-    return `${kopf}<div class="feld"><span class="fl">Werte</span><div class="chips">${(n.werte || []).map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div></div>
+    return `${kopf}${wege}<div class="feld"><span class="fl">Werte</span><div class="chips">${(n.werte || []).map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div></div>
       ${wege ? `<div class="feld"><span class="fl">Erlaubte Wege</span><div class="chips">${wege}</div></div>` : ''}
       ${(n.tore || []).length ? `<div class="feld"><span class="fl">Tore (Weg nur offen, wenn die Quelle zutrifft)</span><div class="chips">${n.tore.map((t) => `<span class="chip">${esc(t.von)} → ${esc(t.nach)}: ${esc(qn(t.quelle))}</span>`).join('')}</div></div>` : ''}
       ${(n.loslassen || []).length || n.verfall_s ? `<div class="feld"><span class="fl">Loslassen (die Erinnerung wird gelöscht)</span><div class="chips">${(n.loslassen || []).map((x) => `<span class="chip los">${esc(x.name || qn(x.quelle))}: danach ${esc(x.nach ? wertText(M, x.nach) : 'weiß nicht')}</span>`).join('')}${n.verfall_s ? `<span class="chip los">verblasst ohne Bestätigung in etwa ${esc(dauer(n.verfall_s))}</span>` : ''}</div></div>` : ''}
@@ -378,9 +434,9 @@ function vEditor(D, U, M, K) {
       <h4>Beobachtungen</h4><p class="klein">„Trifft“: wie oft die Quelle anschlägt, wenn der Wert stimmt. „Sonst“: wie oft sie anschlägt, wenn ein anderer Wert stimmt.</p>
       ${E.f.beobachtungen.map((b, i) => `<div class="beob"><b>${esc(b.quelle ? qn(b.quelle) : b.name || b.id)}</b><small>spricht für ${esc(b.wert)}${b.ursache ? ', nur wenn „' + esc(b.ursache) + '“ zutrifft' : ''}</small>
         ${regler(`b:${i}:trifft`, 'Trifft', b.trifft, 0.01, 0.99, 0.01, Math.round(b.trifft * 100) + ' %')}${regler(`b:${i}:sonst`, 'Sonst', b.sonst, 0.01, 0.99, 0.01, Math.round(b.sonst * 100) + ' %')}</div>`).join('') || leer('Keine Beobachtungen.')}
-      ${vgl}${SCHLUSS(U)}${listen}${json(n)}`;
+      ${vgl}${SCHLUSS(U)}${json(n)}`;
   }
-  return `${kopf}<p class="klein">Diese Knotenart lässt sich hier ansehen. Ändern geht über den KI-Dialog oder das Regelwerk.</p>${listen}${json(n)}${zu}`;
+  return `${kopf}${wege}<p class="klein">Diese Knotenart lässt sich hier ansehen. Ändern geht über den KI-Dialog oder das Regelwerk.</p>${json(n)}${zu}`;
 }
 /* Einen anderen Knoten als Quelle anhängen: So entsteht das Netz von Hand. */
 function verknFeld(M, K, id) {
@@ -786,30 +842,41 @@ select,input[type=time],input[type=password]{font:inherit;color:var(--hb-text);b
 .nz-art{font:inherit;font-size:13px;border:0;border-radius:99px;padding:6px 12px;cursor:pointer;background:var(--hb-element);color:var(--hb-text2);box-shadow:var(--hb-erhaben-s);text-decoration:line-through}
 .nz-art[aria-pressed="true"]{color:var(--hb-text);text-decoration:none;background:color-mix(in srgb,var(--hb-akzent) 14%,var(--hb-element));box-shadow:var(--hb-gedrueckt)}
 .nz-graf{width:100%;height:max(420px,calc(100vh - 330px));background:var(--hb-flaeche);box-shadow:var(--hb-mulde);border-radius:12px;overflow:hidden;position:relative}
-.gv{touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}.gv.zieht{cursor:grabbing}.gv svg{position:absolute;left:0;top:0;transform-origin:0 0;overflow:visible}
+.gv{touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;--nz-frage:#2f6fdb;--nz-ort:#12917f;--nz-zust:#8b52d6;--nz-mm:#a3712a;--nz-pos:var(--hb-gut);--nz-neg:var(--hb-gegen)}.gv.zieht{cursor:grabbing}.gv svg{position:absolute;left:0;top:0;transform-origin:0 0;overflow:visible}
 .gv g.node,.gv g.edge{cursor:pointer}.gv text{fill:var(--hb-text)}
 .gv g.node path,.gv g.node polygon,.gv g.node polyline,.gv g.node ellipse{fill:var(--hb-element);stroke:var(--hb-text2);stroke-width:1.3px}
-.gv g.node.frage path,.gv g.node.ortsfrage polygon,.gv g.node.zustand path{stroke:var(--hb-akzent)}.gv g.node.zustand path{stroke-width:2.6px}
-.gv g.node.merkmal polygon,.gv g.node.merkmal polyline{fill:var(--hb-flaeche);stroke:var(--hb-text2);stroke-width:1px}
-.gv g.node.ja path,.gv g.node.ja polygon{fill:color-mix(in srgb,var(--hb-akzent) 20%,var(--hb-element))}
-.gv g.node.unb path,.gv g.node.unb polygon{stroke:var(--hb-warn);stroke-dasharray:5 3}.gv g.node.aus{opacity:.5}
-.gv g.node.buendel path{fill:var(--hb-flaeche);stroke-dasharray:4 3;stroke-width:1px}.gv g.node.buendel text{fill:var(--hb-text2)}
-.gv g.node.buendel.pos path{stroke:var(--hb-akzent);stroke-dasharray:none}.gv g.node.buendel.neg path{stroke:var(--hb-gegen)}
-.gv g.node.sensor text{fill:var(--hb-text2)}.gv g.node.sensor.pos ellipse{fill:var(--hb-akzent);stroke:var(--hb-akzent)}.gv g.node.sensor.neg ellipse{fill:var(--hb-gegen);stroke:var(--hb-gegen)}
-.gv g.node.sensor.unb ellipse{fill:var(--hb-warn);stroke:var(--hb-warn)}.gv g.node.sensor.ruht ellipse{stroke-dasharray:3 2}.gv g.node.sensor.aus{opacity:.4}
-.gv g.edge path{stroke:var(--hb-text2);fill:none;opacity:.85}.gv g.edge polygon{fill:var(--hb-text2);stroke:var(--hb-text2)}
-.gv g.edge.pos path{stroke:var(--hb-akzent)}.gv g.edge.pos polygon{fill:var(--hb-akzent);stroke:var(--hb-akzent)}
-.gv g.edge.neg path,.gv g.edge.loslassen path{stroke:var(--hb-gegen)}.gv g.edge.neg polygon,.gv g.edge.loslassen polygon{fill:var(--hb-gegen);stroke:var(--hb-gegen)}
-.gv g.edge.bk path,.gv g.edge.sk path{opacity:.5}.gv g.edge.aus{opacity:.4}
-.gv g.edge text{paint-order:stroke;stroke:var(--hb-flaeche);stroke-width:3px;stroke-linejoin:round}
-.gv.fern g.edge text,.gv.fern g.node.sensor text{display:none}.gv.fern g.edge.an text{display:inline}
-.gv .blass{opacity:.13}.gv g.node.sel path,.gv g.node.sel polygon,.gv g.node.sel ellipse{stroke:var(--hb-fokus);stroke-width:4px}
-.gv g.edge.sel path{stroke:var(--hb-fokus);stroke-width:4px;opacity:1}.gv g.edge.an path{opacity:1}
+.gv g.node.kn{--f:var(--nz-frage)}.gv g.node.ortsfrage{--f:var(--nz-ort)}.gv g.node.zustand{--f:var(--nz-zust)}.gv g.node.merkmal{--f:var(--nz-mm)}
+.gv g.node.kn path,.gv g.node.kn polygon{stroke:var(--f);stroke-width:1.6px;fill:color-mix(in srgb,var(--f) 10%,var(--hb-element))}.gv g.node.zustand path{stroke-width:2.8px}
+.gv g.node.kn.ja path,.gv g.node.kn.ja polygon{fill:color-mix(in srgb,var(--f) 34%,var(--hb-element))}
+.gv g.node.kn.unb path,.gv g.node.kn.unb polygon{stroke-dasharray:5 3}.gv g.node.aus{opacity:.5}
+.gv g.node.buendel path,.gv g.node.buendel polygon{fill:var(--hb-flaeche);stroke-dasharray:4 3;stroke-width:1px}.gv g.node.buendel text{fill:var(--hb-text2)}
+.gv g.node.buendel.pos path,.gv g.node.buendel.pos polygon{stroke:var(--nz-pos);stroke-dasharray:none}.gv g.node.buendel.neg path,.gv g.node.buendel.neg polygon{stroke:var(--nz-neg)}
+.gv g.node.sensor text{fill:var(--hb-text2)}.gv g.node.sensor :is(ellipse,polygon){stroke-width:1.4px}
+.gv g.node.sensor.pos :is(ellipse,polygon){fill:var(--nz-pos);stroke:var(--nz-pos)}.gv g.node.sensor.neg :is(ellipse,polygon){fill:var(--nz-neg);stroke:var(--nz-neg)}
+.gv g.node.sensor.unb :is(ellipse,polygon){fill:var(--hb-warn);stroke:var(--hb-warn)}.gv g.node.sensor.ruht :is(ellipse,polygon){stroke-dasharray:3 2}.gv g.node.sensor.aus{opacity:.4}
+.gv g.edge path{stroke:var(--hb-text2);fill:none;opacity:.8}.gv g.edge polygon{fill:var(--hb-text2);stroke:var(--hb-text2)}
+.gv g.edge.pos path{stroke:var(--nz-pos)}.gv g.edge.pos polygon{fill:var(--nz-pos);stroke:var(--nz-pos)}
+.gv g.edge.neg path,.gv g.edge.loslassen path{stroke:var(--nz-neg)}.gv g.edge.neg polygon,.gv g.edge.loslassen polygon{fill:var(--nz-neg);stroke:var(--nz-neg)}
+.gv g.edge.wirkt path{opacity:1}.gv g.edge.still path,.gv g.edge.still polygon{opacity:.3}.gv g.edge.bk.still path{opacity:.35}.gv g.edge.aus{opacity:.35}
+.gv g.edge text{paint-order:stroke;stroke:var(--hb-flaeche);stroke-width:3px;stroke-linejoin:round}.gv g.edge.still text{fill:var(--hb-text2)}
+.gv.mittel g.edge.still:not(.an) text,.gv.mittel g.edge.sk:not(.an) text{display:none}
+.gv.fern g.edge text,.gv.fern g.node.sensor text{display:none}.gv.fern g.edge.an text{display:inline}.gv.fern g.edge.still:not(.an){opacity:.45}
+.gv .blass{opacity:.13}.gv .blass.edge.still{opacity:.06}.gv g.node.sel path,.gv g.node.sel polygon,.gv g.node.sel ellipse{stroke:var(--hb-fokus);stroke-width:4px}
+.gv g.edge.sel path{stroke:var(--hb-fokus);stroke-width:4px;opacity:1}.gv g.edge.an path,.gv g.edge.an polygon{opacity:1}
 .gv g.node.treffer path,.gv g.node.treffer polygon,.gv g.node.treffer ellipse{stroke:var(--hb-warn);stroke-width:4px;stroke-dasharray:none}
 .nz-info{min-height:1.45em}
-.legende i.lg-kn{width:16px;height:11px;border:1.5px solid var(--hb-akzent);border-radius:3px;background:var(--hb-element)}.legende i.lg-ort{border-radius:3px 8px 8px 3px}.legende i.lg-zust{border-radius:7px;border-width:2.5px}
-.legende i.lg-mm{border-color:var(--hb-linie);background:var(--hb-flaeche)}.legende i.lg-ja{background:color-mix(in srgb,var(--hb-akzent) 20%,var(--hb-element))}.legende i.lg-unb{border-color:var(--hb-warn);border-style:dashed}
-.legende i.lg-pos{width:22px;height:0;border-top:2.5px solid var(--hb-akzent);border-radius:0}.legende i.lg-neg{width:22px;height:0;border-top:2.5px solid var(--hb-gegen);border-radius:0}
+.legende{flex-direction:column;gap:6px;--nz-frage:#2f6fdb;--nz-ort:#12917f;--nz-zust:#8b52d6;--nz-mm:#a3712a;--nz-pos:var(--hb-gut);--nz-neg:var(--hb-gegen)}.legende>div{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}.legende em{font-style:normal;font-weight:600;min-width:74px;color:var(--hb-text)}
+.legende i.lg-kn{--f:var(--nz-frage);width:16px;height:11px;border:1.6px solid var(--f);border-radius:3px;background:color-mix(in srgb,var(--f) 10%,var(--hb-element))}.legende i.lg-ort{--f:var(--nz-ort);border-radius:3px 8px 8px 3px}.legende i.lg-zust{--f:var(--nz-zust);border-radius:7px;border-width:2.6px}
+.legende i.lg-mm{--f:var(--nz-mm);border-radius:0}.legende i.lg-ja{background:color-mix(in srgb,var(--f) 34%,var(--hb-element))}.legende i.lg-unb{border-color:var(--hb-text2);border-style:dashed}
+.legende i.lg-dick{width:22px;height:0;border-top:5px solid var(--hb-text2);border-radius:0}.legende i.lg-still{opacity:.35}.legende b.sz{font-weight:400;font-size:13px;line-height:1;color:var(--hb-text2)}
+.legende .sp-pos{background:var(--nz-pos);border-color:var(--nz-pos)}.legende .sp-neg{background:var(--nz-neg);border-color:var(--nz-neg)}
+.nz-art.nz-frage[aria-pressed="true"]{background:color-mix(in srgb,#2f6fdb 16%,var(--hb-element))}.nz-art.nz-ortsfrage[aria-pressed="true"]{background:color-mix(in srgb,#12917f 16%,var(--hb-element))}.nz-art.nz-zustand[aria-pressed="true"]{background:color-mix(in srgb,#8b52d6 16%,var(--hb-element))}.nz-art.nz-merkmal[aria-pressed="true"]{background:color-mix(in srgb,#a3712a 16%,var(--hb-element))}
+.kliste.nav li{padding:0;background:none}.nz-geh{all:unset;box-sizing:border-box;width:100%;display:flex;align-items:center;gap:8px;font-size:13px;background:var(--hb-flaeche);border-radius:12px;padding:7px 10px;cursor:pointer}
+.nz-geh:hover{background:color-mix(in srgb,var(--hb-akzent) 12%,var(--hb-flaeche))}.nz-geh:focus-visible{outline:2px solid var(--hb-fokus);outline-offset:1px}
+.nz-geh .pf{color:var(--hb-text2);flex:none}.nz-geh .nm{flex:1;min-width:0}.nz-geh .gw{color:var(--hb-text2);white-space:nowrap}.nz-geh .gw.pos{color:var(--hb-gut)}.nz-geh .gw.neg{color:var(--hb-gegen)}.nz-geh b.sz{font-weight:400;color:var(--hb-text2)}
+.wege details.mehr{margin-top:4px}.wege details.mehr>summary{cursor:pointer;color:var(--hb-akzent);font-size:13px;padding:4px 2px}.wege details.mehr>ul{margin-top:4px}
+.nz-weg{display:flex;align-items:center;gap:10px;margin-bottom:6px}.nz-weg small{color:var(--hb-text2)}.wege{margin:4px 0 10px}
+.legende i.lg-pos{width:22px;height:0;border-top:2.5px solid var(--nz-pos);border-radius:0}.legende i.lg-neg{width:22px;height:0;border-top:2.5px solid var(--nz-neg);border-radius:0}
 #meldung.da{opacity:1}@media (prefers-reduced-motion:reduce){#meldung{transition:none}}
 `;
 
@@ -879,18 +946,49 @@ class HomeBrainPanel extends Basis {
     this._gvEreignisse(platz);
     this._netzMarke();
     if (neu || !this._gv) { this._gv = { x: 0, y: 0, s: 1 }; this._gvZeige(null, 0, false); } else this._gvSetze(false);
-    /* Den gewählten Knoten mit seinen Nachbarn (am Handy nur ihn) in den freien Teil neben dem Einstellungsblatt holen,
-       wenn er dort nicht schon ganz zu sehen ist. */
     const w = U.vorschau ? null : U.wahl, key = w ? w.typ + ':' + w.id : '';
-    if (key && key !== this._gvWahl) {
-      const ed = this.$('#editor'), breit = ed && !this._narrow ? ed.offsetWidth + 32 : 0, rand = platz.clientWidth - breit >= 420 ? breit : 0, an = platz.querySelectorAll(platz.clientWidth < 600 ? 'g.node.sel, g.edge.sel' : 'g.node.an, g.node.sel, g.edge.sel');
-      /* Am Handy liegt das Blatt unten über dem Bild: nur der Teil darüber zählt. */
-      const pr = platz.getBoundingClientRect(), er = ed && this._narrow ? ed.getBoundingClientRect() : null, unten = er && er.top > pr.top + 120 && er.top < pr.bottom ? pr.bottom - er.top : 0;
-      const box = this._gvBox(an), v = this._gv, W = platz.clientWidth - rand, H = platz.clientHeight - unten;
-      const passt = Math.min(1.3, (W - 48) / (box ? box.w : 1), (H - 48) / (box ? box.h : 1));
-      if (box && (passt > v.s * 1.4 || v.x + box.x * v.s < 0 || v.y + box.y * v.s < 0 || v.x + (box.x + box.w) * v.s > W || v.y + (box.y + box.h) * v.s > H)) this._gvZeige(box, rand, true, unten);
+    if (key && key !== this._gvWahl) this._gvHin(this._gvFlug ? 'flug' : 'auto');
+    this._gvFlug = false; this._gvWahl = key;
+  }
+  /* Den gewählten Knoten ins Bild holen, im freien Teil neben dem Einstellungsblatt (am Handy über ihm).
+     auto: nur, wenn er nicht schon gut zu sehen ist; flug: über einen Überblick hinfahren (Wegweiser);
+     nah: heranzoomen, bis die Schrift gut lesbar ist (zweimal tippen). */
+  _gvHin(modus) {
+    const platz = this._cyDiv, v = this._gv;
+    if (!platz || !v) return;
+    const ed = this.$('#editor'), breit = ed && !this._narrow ? ed.offsetWidth + 32 : 0, rand = platz.clientWidth - breit >= 420 ? breit : 0, schmal = platz.clientWidth < 600;
+    const pr = platz.getBoundingClientRect(), er = ed && this._narrow ? ed.getBoundingClientRect() : null, unten = er && er.top > pr.top + 120 && er.top < pr.bottom ? pr.bottom - er.top : 0;
+    const sel = this._gvBox(platz.querySelectorAll('g.node.sel, g.edge.sel')), box = schmal ? sel : this._gvBox(platz.querySelectorAll('g.node.an, g.node.sel, g.edge.sel'));
+    if (!box || !sel) return;
+    const W = platz.clientWidth - rand, H = platz.clientHeight - unten, P = 24;
+    const passt = Math.min(1.3, (W - 2 * P) / box.w, (H - 2 * P) / box.h);
+    if (modus === 'nah') {
+      /* Lesegröße, die Nachbarn so weit es geht dazu; Mitte bleibt der gewählte Knoten. */
+      const s = Math.max(1.05, Math.min(1.6, passt));
+      this._gv = { s, x: W / 2 - s * (sel.x + sel.w / 2), y: H / 2 - s * (sel.y + sel.h / 2) };
+      this._gvSetze(0.4); return;
     }
-    this._gvWahl = key;
+    const draussen = v.x + box.x * v.s < 0 || v.y + box.y * v.s < 0 || v.x + (box.x + box.w) * v.s > W || v.y + (box.y + box.h) * v.s > H;
+    if (modus === 'auto' && !(passt > v.s * 1.4 || draussen)) return;
+    /* Lesbar bleiben: Ist das Umfeld zu groß, zählt nur der Knoten selbst mit seinen nächsten Nachbarn. */
+    const ziel = passt < 0.55 && !schmal ? this._gvBox([...platz.querySelectorAll('g.node.sel')].concat(this._gvNahe())) || sel : box;
+    if (modus !== 'flug') { this._gvZeige(ziel, rand, true, unten); return; }
+    /* Flug: erst so weit zurück, dass alter und neuer Ort im Bild sind, dann hinein. */
+    const sicht = { x: -v.x / v.s, y: -v.y / v.s, w: W / v.s, h: H / v.s }, x1 = Math.min(sicht.x, ziel.x), y1 = Math.min(sicht.y, ziel.y);
+    const ueber = { x: x1, y: y1, w: Math.max(sicht.x + sicht.w, ziel.x + ziel.w) - x1, h: Math.max(sicht.y + sicht.h, ziel.y + ziel.h) - y1 }, nr = (this._gvFlugNr = (this._gvFlugNr || 0) + 1);
+    const weit = ueber.w > sicht.w * 1.15 || ueber.h > sicht.h * 1.15;
+    if (!weit) { this._gvZeige(ziel, rand, 0.45, unten); return; }
+    this._gvZeige(ueber, rand, 0.35, unten);
+    setTimeout(() => { if (nr === this._gvFlugNr) this._gvZeige(ziel, rand, 0.5, unten); }, 400);
+  }
+  /* Die direkten Nachbarknoten des gewählten Knotens (ohne die Linien), für ein lesbares Umfeld. */
+  _gvNahe() {
+    const G = this._gvG || {}, sel = Object.values(G).find((el) => el.classList.contains('sel') && el.classList.contains('node'));
+    if (!sel) return [];
+    const id = sel._hb.id, nah = new Set();
+    (this._gvNachbarn[id] || []).forEach((k) => { nah.add(k.source); nah.add(k.target); });
+    nah.delete(id);
+    return [...nah].map((n) => G[n]).filter(Boolean);
   }
   /* Rahmen (in Bildpunkten des ungezoomten Bildes) um einige Elemente. */
   _gvBox(liste) {
@@ -901,12 +999,15 @@ class HomeBrainPanel extends Basis {
     liste.forEach((el) => { const r = el.getBoundingClientRect(); x1 = Math.min(x1, r.left); y1 = Math.min(y1, r.top); x2 = Math.max(x2, r.right); y2 = Math.max(y2, r.bottom); });
     return { x: (x1 - o.left) / s, y: (y1 - o.top) / s, w: Math.max(1, (x2 - x1) / s), h: Math.max(1, (y2 - y1) / s) };
   }
+  /* Lage setzen; animiert ist true (0,3 s) oder eine Dauer in Sekunden. Die Zoomstufe bestimmt, wie viel beschriftet ist. */
   _gvSetze(animiert) {
     const v = this._gv, svg = this._gvSvg;
     if (!svg || !v) return;
-    svg.style.transition = animiert ? 'transform .3s ease' : '';
+    const t = animiert === true ? 0.3 : animiert || 0;
+    svg.style.transition = t ? `transform ${t}s ease-in-out` : '';
     svg.style.transform = `translate(${v.x}px,${v.y}px) scale(${v.s})`;
-    this._cyDiv.classList.toggle('fern', v.s < 0.75);
+    this._cyDiv.classList.toggle('fern', v.s < 0.5);
+    this._cyDiv.classList.toggle('mittel', v.s >= 0.5 && v.s < 0.95);
   }
   /* Ganz zeigen (box = null) oder einen Ausschnitt, rechts optional Platz für das Einstellungsblatt lassen. */
   _gvZeige(box, rand, animiert, unten) {
@@ -949,7 +1050,10 @@ class HomeBrainPanel extends Basis {
       if (zeiger.size) return;
       const z = start && start.ziel; start = null;
       if (bewegt || ev.type === 'pointercancel') return;
-      const el = z && z.closest && z.closest('g.node, g.edge');
+      const el = z && z.closest && z.closest('g.node, g.edge'), jetzt = Date.now(), id = el && el._hb ? el._hb.id : '', zweit = this._gvTipp && this._gvTipp.id === id && jetzt - this._gvTipp.t < 450;
+      this._gvTipp = zweit ? null : { id, t: jetzt };
+      /* Zweimal tippen: auf einen Kasten heranzoomen, auf den leeren Grund alles zeigen. */
+      if (zweit && (!id || (el._hb.typ !== 'buendel' && el.classList.contains('node')))) { if (id) this._gvHin('nah'); else this._gvZeige(null, 0, 0.4); return; }
       if (!el || !el._hb) { if (this.U.wahl) this._aktion({ a: 'schliessen' }); return; }
       if (el.classList.contains('edge')) { if (el._hb.hid && !this.U.vorschau) this._aktion({ a: 'wahl', typ: 'kante', id: el._hb.hid }); return; }
       this._netzTipp(el._hb);
@@ -1076,8 +1180,15 @@ class HomeBrainPanel extends Basis {
       case 'warum': U.offen.has(d.id) ? U.offen.delete(d.id) : U.offen.add(d.id); break;
       case 'rueck': U.rueck = U.rueck === d.id ? null : d.id; break;
       case 'melden': return this._mit('melden', async () => { await this.ws({ type: 'homebrain/melden', knoten: d.id, wert: d.wert }); U.rueck = null; await this.lade(); this.melde('Rückmeldung gespeichert. Sie steht als Prüfpunkt unter „Messen“.'); });
-      case 'wahl': U.reiter = 'netz'; waehle(D, U, d.typ, d.id); this.zeichne(); if (typeof window !== 'undefined' && window.innerWidth <= 980) { const e = this.$('#editor'); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'start' }); } return;
-      case 'schliessen': U.wahl = null; U.entwurf = null; U.weg = null; nzZust(U).fokus = false; break;
+      case 'wahl': if (U.reiter === 'netz' && U.wahl && !(U.wahl.typ === d.typ && U.wahl.id === d.id)) nzSchritt(U); U.reiter = 'netz'; waehle(D, U, d.typ, d.id); this.zeichne(); if (typeof window !== 'undefined' && window.innerWidth <= 980) { const e = this.$('#editor'); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'start' }); } return;
+      case 'schliessen': U.wahl = null; U.entwurf = null; U.weg = null; nzZust(U).fokus = false; nzZust(U).pfad = []; break;
+      case 'nz-geh': {
+        const N = nzZust(U), t = d.id.slice(0, 1), id = d.id.slice(2), typ = t === 'q' ? 'quelle' : t === 'm' ? 'merkmal' : 'knoten', w = U.wahl;
+        /* Zu einem Sensor: das Bündel des Knotens öffnen, von dem man kommt, damit der Sensor im Bild steht. */
+        if (typ === 'quelle' && w && (w.typ === 'knoten' || w.typ === 'merkmal')) { const von = (w.typ === 'merkmal' ? 'm:' : 'k:') + w.id; if (!N.einzeln && !N.auf.includes(von)) N.auf = [...N.auf, von]; }
+        nzSchritt(U); this._gvFlug = true; waehle(D, U, typ, id); break;
+      }
+      case 'nz-zurueck': { const N = nzZust(U), l = (N.pfad || []).pop(); if (l) { this._gvFlug = true; waehle(D, U, l.typ, l.id); } break; }
       case 'nz-art': { const N = nzZust(U); N.aus = N.aus.includes(d.id) ? N.aus.filter((x) => x !== d.id) : [...N.aus, d.id]; break; }
       case 'nz-sensoren': { const N = nzZust(U); if (N.einzeln || N.auf.length) { N.einzeln = false; N.auf = []; } else N.einzeln = true; break; }
       case 'nz-fokus': { const N = nzZust(U); N.fokus = !N.fokus; break; }

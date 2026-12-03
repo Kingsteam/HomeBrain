@@ -58,17 +58,16 @@ Feste Kennungen: je Frage `binary_sensor.homebrain_<kennung der frage>`, je Orts
 
 *Bildschirmfotos folgen mit der Oberfläche. Stand 0.3.0: nur mit simulierten Geräten getestet.*
 
-## Das Netz ansehen und verknüpfen (ab 0.9)
-Der Reiter „Netz“ zeigt das Regelwerk als Grafik:
-- **Kästen** sind Knoten: Fragen (Ja/Nein), Ortsfragen, Zustände und Merkmale (gestrichelter Rand). Im Kasten steht die Antwort von jetzt.
-- **Reihen:** Oben steht, was direkt aus Sensoren folgt. Darunter steht, was aus anderen Knoten schließt.
-- **Linien** verbinden Knoten. Das Schild auf der Linie nennt das Gewicht („+3 / −2“: trifft zu / trifft nicht zu). Anklicken öffnet rechts die Einstellungen.
-- **Gestrichelte Linien** sind Voraussetzungen: Eine Kante des unteren Knotens zählt nur, wenn der obere zutrifft („nur wenn“) oder nicht zutrifft („nur wenn nicht“).
-- **Punkte im Kasten** sind die Sensoren dieses Knotens. Blau: spricht gerade dafür. Orange: dagegen. Leer: gibt gerade nichts. Gestrichelt: ruht, weil die Voraussetzung nicht zutrifft. Eckig: weiß nicht. Anklicken öffnet die Kante.
-- **„Stehen noch für sich“:** Knoten, die mit keinem anderen verbunden sind. Je mehr hier stehen, desto weniger Netz hat das Regelwerk.
-- **Breite (ab 0.9.1):** Das Netz nutzt den ganzen Schirm. Hat eine Stufe mehr Knoten, als nebeneinander passen, stehen sie in zwei oder mehr Reihen. Die Einstellungen erscheinen als Blatt rechts (schmal: unten), sobald etwas gewählt ist; Escape oder „Schließen“ blendet es aus.
+## Das Netz ansehen und verknüpfen (ab 0.9, neu gezeichnet in 0.11)
+Der Reiter „Netz“ zeigt das Regelwerk als Grafik. Seit 0.11 legt Graphviz das Bild: Die Linien laufen als weiche Kurven um die Kästen herum.
+- **Kästen** sind Knoten. Die Farbe sagt die Art: blau Frage (Ja/Nein), türkis Ort, violett Gedächtnis (Zustandsknoten, dicker Rand), braun Merkmal (eckig). Kräftig gefüllt heißt „gerade Ja“ bzw. „sicher“, gestrichelter Rand „weiß nicht“. Im Kasten steht die Antwort von jetzt.
+- **Leserichtung:** von links (Sensoren) nach rechts (was daraus folgt). „Von oben nach unten“ dreht das Bild.
+- **Linien:** grün stützt, orange spricht dagegen. Je dicker, desto mehr Gewicht. Kräftig, wenn die Linie gerade Punkte gibt; blass, wenn sie gerade nichts gibt oder ruht. Gestrichelt: Voraussetzung („nur wenn“) oder Tor, gepunktet: lässt los. Das Schild nennt das Gewicht („+3 / −2“: trifft zu / trifft nicht zu).
+- **Sensoren** stehen gebündelt vor ihrem Knoten („4 Sensoren ●●■◆“). Anklicken zeigt sie einzeln, „Sensoren einzeln“ zeigt alle. Die Form sagt die Art: ● Bewegung/Anwesenheit, ■ Platz oder Bett belegt, ◆ Tür/Fenster/Schloss, ▼ Person/Tracker, ▲ Messwert, ★ Schalter/Helfer, ◎ sonstige. Die Füllung sagt, was er gerade gibt: grün dafür, orange dagegen, leer nichts, gelb weiß nicht.
+- **Zoomen:** Mausrad oder zwei Finger, Ziehen verschiebt, „Alles zeigen“ holt das ganze Netz zurück. Je näher, desto mehr Beschriftung: Im Überblick fehlen die Schilder, in der Mitte stehen nur die Schilder der Linien, die gerade wirken, nah alle. **Zweimal tippen** auf einen Kasten zoomt auf ihn heran, zweimal auf den leeren Grund zeigt alles.
+- **Von Knoten zu Knoten gehen:** Ein Kasten anklicken öffnet rechts (schmal: unten) seine Einstellungen. Oben stehen die **Eingänge** (←, woraus er schließt) und **Ausgänge** (→, wer ihn nutzt), das stärkste Gewicht zuerst. Ein Tipp auf einen Eintrag fährt im Bild dorthin und wählt ihn; bei einem Sensor öffnet sich dafür sein Bündel. **„← Zurück zu …“** geht den Weg zurück. Gewählt wird der Knoten mit seinen Nachbarn hervorgehoben, der Rest blass.
+- **Suche:** Name oder Kennung eingeben, Eingabetaste fährt zu den Treffern (genau ein Treffer wird gleich gewählt). „Nur Umfeld“ zeigt nur, worauf der gewählte Knoten aufbaut und was ihn nutzt.
 - **Namen:** Sensoren stehen mit ihrem Namen aus Home Assistant da. Die technische Kennung zeigt der Tooltip.
-- **Viele Eingänge:** Bei Knoten mit mehr als sechs Eingängen erscheinen die Schilder erst, wenn der Knoten gewählt ist. Alle Gewichte stehen rechts unter „Eingänge“.
 
 So verknüpfst du von Hand:
 1. Frage anklicken, rechts unter „Auf einem anderen Knoten aufbauen“ einen Knoten wählen, „Verknüpfen“. Es entsteht eine Kante mit +2; das Gewicht stellst du gleich danach ein.
@@ -82,7 +81,7 @@ Ein **Zustandsknoten** ist ein Gedächtnis. Er merkt sich einen Wert (zum Beispi
 - **Auslöser:** Ein Ereignis löscht die Erinnerung, sobald es eintritt. Danach zeigt der Knoten „weiß nicht“, bis wieder etwas für einen Wert spricht. Ein Auslöser kann den Knoten auch auf einen bestimmten Wert setzen. Beispiel: „Der Sender am Hund ist länger als 10 Minuten weit weg“ lässt „Hund daheim“ los.
 - **Verblassen:** Ohne Bestätigung verblasst die Erinnerung langsam, zum Beispiel in etwa 12 Stunden.
 
-In der Netz-Ansicht sind Auslöser aus anderen Knoten **orange gepunktete Linien**. Auslöser direkt aus einem Sensor sind Punkte im Kasten. Rechts in den Einstellungen des Knotens steht unter „Loslassen“, was ihn löscht und wie schnell er verblasst. Nach einem Auslöser steht im Kasten „weiß nicht, losgelassen“. Auslöser und Verblassen richtet man über den KI-Dialog oder im Regelwerk ein (Felder `loslassen` und `verfall_s`).
+In der Netz-Ansicht sind Auslöser aus anderen Knoten **orange gepunktete Linien**. Auslöser direkt aus einem Sensor hängen mit gepunkteter Linie am Knoten (bei gebündelten Sensoren erst nach dem Aufklappen). Rechts in den Einstellungen des Knotens steht unter „Loslassen“, was ihn löscht und wie schnell er verblasst. Nach einem Auslöser steht im Kasten „weiß nicht, losgelassen“. Auslöser und Verblassen richtet man über den KI-Dialog oder im Regelwerk ein (Felder `loslassen` und `verfall_s`).
 
 ## KI-Dialog: Netz mit einer KI verbessern (ab 0.8.1)
 Panel „HomeBrain“, Reiter „KI-Dialog“.
