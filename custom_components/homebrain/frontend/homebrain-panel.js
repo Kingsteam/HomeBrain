@@ -189,106 +189,137 @@ function netzGraf(D, M, K) {
   liste.forEach((o) => { o.stufe = stufe(o.id, new Set()); o.frei = !li.some((k) => k.von === o.id || k.nach === o.id); });
   return { kn, liste, li };
 }
-function vNetz(D, U) {
-  const vorschau = U.vorschau ? '<p class="hinweis">Vorschau des Vorschlags aus dem KI-Dialog, noch nicht übernommen. Neue Knoten zeigen noch keine Antwort.</p><div class="knoepfe"><button class="k haupt" data-a="vorschau-ende">Zurück zum Gespräch</button></div>' : '';
-  if (U.vorschau) { D = { ...D, vorschau: true, netz: { ...D.netz, regelwerk: U.vorschau } }; U = { ...U, wahl: null }; }
-  const M = modell(D.netz), K = kanten(M), { kn, liste, li } = netzGraf(D, M, K);
-  if (!liste.length) return `<section class="karte">${leer('Das Regelwerk ist leer. Unter „KI-Dialog“ lässt sich ein Anfang finden.')}</section>`;
-  const B = 232, REIHE = 76, AB = 20, DB = 10, VIELE = 6, JE = Math.floor((B - 18) / 17);
-  /* Höhe aus der Textlänge: Name bis drei Zeilen, Zustand bricht um statt abgeschnitten zu werden. */
+/* Das Netz als zoombarer Graf (Cytoscape, Anordnung mit dagre). vNetz liefert nur den Rahmen mit Leiste und Legende;
+   das Element baut den Graf danach in den Platzhalter (siehe _netzBau). Sensoren stehen gebündelt vor ihrem Knoten. */
+const LIB = '/homebrain_frontend/lib/';
+const CY_DATEIEN = ['cytoscape-3.35.0.min.js', 'cytoscape-dagre-4.1.0.min.js'];
+const NZ_ARTEN = [['frage', 'Fragen'], ['ortsfrage', 'Orte'], ['zustand', 'Gedächtnis'], ['merkmal', 'Merkmale'], ['sensor', 'Sensoren']];
+let cyLaden = null;
+function ladeCy() {
+  const w = typeof window !== 'undefined' ? window : {};
+  if (w.cytoscape && w.cytoscapeDagre) return Promise.resolve(w.cytoscape);
+  cyLaden = cyLaden || CY_DATEIEN.reduce((p, f) => p.then(() => new Promise((ok, nein) => {
+    const s = document.createElement('script'); s.src = LIB + f; s.onload = ok;
+    s.onerror = () => { cyLaden = null; nein(new Error('Bibliothek ' + f + ' fehlt')); };
+    document.head.appendChild(s);
+  })), Promise.resolve()).then(() => { if (!w.cytoscape('layout', 'dagre')) w.cytoscape.use(w.cytoscapeDagre); return w.cytoscape; });
+  return cyLaden;
+}
+function netzD(D, U) { return U.vorschau ? { ...D, vorschau: true, netz: { ...D.netz, regelwerk: U.vorschau } } : D; }
+const nzZust = (U) => (U.netz = U.netz || { suche: '', aus: [], einzeln: false, auf: [], richtung: 'LR', fokus: false });
+/* Alles, was ein Knoten (auch über Umwege) braucht und was auf ihm aufbaut. */
+function umfeld(li, id) {
+  const ein = new Set([id]), aus = new Set([id]);
+  for (let neu = true; neu;) { neu = false; li.forEach((k) => { if (ein.has(k.nach) && !ein.has(k.von)) { ein.add(k.von); neu = true; } if (aus.has(k.von) && !aus.has(k.nach)) { aus.add(k.nach); neu = true; } }); }
+  return new Set([...ein, ...aus]);
+}
+function netzElemente(D, U) {
+  const N = nzZust(U), DD = netzD(D, U), M = modell(DD.netz), K = kanten(M), { liste, li } = netzGraf(DD, M, K), Q = (DD.netz && DD.netz.quellen) || {};
+  const aus = new Set(N.aus), w = U.vorschau ? null : U.wahl;
+  let sicht = liste.filter((o) => !aus.has(o.kl));
+  if (N.fokus && w && (w.typ === 'knoten' || w.typ === 'merkmal')) { const f = umfeld(li, (w.typ === 'merkmal' ? 'm:' : 'k:') + w.id); sicht = sicht.filter((o) => f.has(o.id)); }
+  const da = new Set(sicht.map((o) => o.id)), els = [], sensorDa = new Map(), RANG = ['pos', 'neg', 'unb', 'ruht', 'null', 'aus'];
   const zeilen = (t, n) => Math.max(1, Math.ceil(String(t || '').length / n));
-  liste.forEach((o) => { const r = Math.ceil(o.punkte.length / JE); o.h = 14 + Math.min(3, zeilen(o.name, 24)) * 19 + zeilen(o.st, 26) * 17 + (r ? r * 17 + 6 : 2); });
-  /* Verknüpfte Knoten in Reihen von oben nach unten: oben, was nah am Sensor ist, darunter, was daraus schließt.
-     Die Reihenfolge in der Reihe folgt den Nachbarn (weniger Kreuzungen). */
-  const netz = liste.filter((o) => !o.frei), frei = liste.filter((o) => o.frei);
-  /* Das Netz nutzt die ganze Breite. Eine Stufe mit mehr Knoten, als nebeneinander passen, wird auf mehrere Reihen
-     verteilt: unten die Knoten, deren Ziel gleich darunter liegt, oben die mit weiten Wegen. */
-  const FL = Math.max(B + 16, (U.breite || 1232) - 34), proReihe = Math.max(1, Math.floor((FL - 16 + AB) / (B + AB)));
-  const naechste = {}; li.forEach((k) => { naechste[k.von] = Math.min(naechste[k.von] === undefined ? Infinity : naechste[k.von], kn[k.nach].stufe); });
-  const stufenL = []; netz.forEach((o) => (stufenL[o.stufe] = stufenL[o.stufe] || []).push(o));
-  const lagen = [];
-  /* Linien, die durch eine Stufe nur hindurchlaufen (oder aus ihr in eine geteilte Reihe), brauchen auch Platz. */
-  const durch = (s) => li.filter((k) => kn[k.von].stufe <= s && kn[k.nach].stufe > s && !(kn[k.von].stufe === s && kn[k.nach].stufe === s + 1)).length;
-  stufenL.forEach((l, st) => {
-    if (!l || !l.length) return;
-    const passt = Math.max(1, Math.min(proReihe, Math.floor((FL - 16 + AB - durch(st) * (DB + 4)) / (B + AB))));
-    if (l.length <= passt) { lagen.push(l); return; }
-    const fern = (o) => (naechste[o.id] === undefined ? Infinity : naechste[o.id]);
-    const s = [...l].sort((a, b) => fern(b) - fern(a)), n = Math.ceil(s.length / Math.ceil(s.length / passt));
-    for (let i = 0; i < s.length; i += n) lagen.push(s.slice(i, i + n));
+  sicht.forEach((o) => {
+    const unb = /^weiß nicht|^neu,/.test(o.st), ab = o.st === 'abgeschaltet';
+    els.push({ group: 'nodes', data: { id: o.id, typ: o.typ, wid: o.wid, art: o.kl, label: o.name + '\n' + o.st, h: 14 + Math.min(3, zeilen(o.name, 27)) * 15 + zeilen(o.st, 30) * 14, info: `${o.name}: ${o.st}`, such: o.name + ' ' + o.wid }, classes: `kn ${o.kl}${o.z ? ' ja' : ''}${unb ? ' unb' : ''}${ab ? ' aus' : ''}` });
   });
-  lagen.forEach((l, i) => l.forEach((o) => { o.reihe = i; }));
-  /* Eine Linie über mehrere Reihen bekommt in jeder Reihe dazwischen einen Platz: So läuft sie an den Knoten vorbei, nicht durch sie. */
-  const teil = [];
   li.forEach((k) => {
-    let von = k.von; k.weg = [];
-    k.text = k.typ === 'nurwenn' ? k.label + (k.n > 1 ? ` (${k.n} Kanten)` : '') : k.label || (k.typ === 'eingang' ? 'Eingang' : k.typ === 'tor' ? 'Tor' : '');
-    for (let i = kn[k.von].reihe + 1; i < kn[k.nach].reihe; i++) { const d = { id: `d:${k.id}:${i}`, leer: true, h: 18, b: DB }; lagen[i].push(d); k.weg.push(d); teil.push({ von, nach: d.id }); von = d.id; }
-    teil.push({ von, nach: k.nach });
+    if (!da.has(k.von) || !da.has(k.nach)) return;
+    const text = k.typ === 'nurwenn' ? k.label + (k.n > 1 ? ` (${k.n})` : '') : k.label || (k.typ === 'eingang' ? '' : k.typ === 'tor' ? 'Tor' : '');
+    els.push({ group: 'edges', data: { id: 'e:' + k.id, source: k.von, target: k.nach, label: text, hid: k.hid || '', typ: k.typ, breite: k.typ === 'hinweis' ? 1.2 + Math.min(3, Math.abs(k.p || 0) / 2.5) : 1.4, info: text ? `Verbindung: ${text}` : '' }, classes: `ka ${k.typ}${k.p < 0 ? ' neg' : k.p > 0 ? ' pos' : ''}${k.aus ? ' aus' : ''}` });
   });
-  const rang = {}, setze = () => lagen.forEach((l) => l.forEach((o, i) => (rang[o.id] = l.length > 1 ? i / (l.length - 1) : 0.5)));
-  const mitte = (o, vorn) => { const n = teil.filter((k) => (vorn ? k.nach : k.von) === o.id).map((k) => rang[vorn ? k.von : k.nach]); return n.length ? n.reduce((a, b) => a + b, 0) / n.length : rang[o.id]; };
-  setze();
-  for (let lauf = 0; lauf < 3; lauf++) {
-    for (let i = 1; i < lagen.length; i++) { const m = new Map(lagen[i].map((o) => [o, mitte(o, true)])); lagen[i].sort((a, b) => m.get(a) - m.get(b)); setze(); }
-    for (let i = lagen.length - 2; i >= 0; i--) { const m = new Map(lagen[i].map((o) => [o, mitte(o, false)])); lagen[i].sort((a, b) => m.get(a) - m.get(b)); setze(); }
-  }
-  const SP = proReihe, breite = (n) => n * B + Math.max(0, n - 1) * AB, OBEN = 8, luecke = (a, b) => (a.leer && b.leer ? 4 : a.leer || b.leer ? 10 : AB), lb = (l) => l.reduce((s, o, i) => s + (o.b || B) + (i ? luecke(l[i - 1], o) : 0), 0);
-  const BR = Math.max(...lagen.map(lb), breite(Math.min(SP, frei.length)), B, FL - 16) + 16;
-  let y0 = OBEN;
-  lagen.forEach((l) => { const h = Math.max(...l.map((o) => o.h)); let x = (BR - lb(l)) / 2; l.forEach((o, i) => { o.x = x; o.y = y0 + (h - o.h) / 2; o.ry = y0; o.rh = h; x += (o.b || B) + (l[i + 1] ? luecke(o, l[i + 1]) : 0); }); y0 += h + REIHE; });
-  /* Knoten ohne Verbindung stehen darunter. */
-  const freiOben = netz.length ? y0 - REIHE + 48 : OBEN + 26;
-  let unten = netz.length ? y0 - REIHE : 0;
-  y0 = freiOben;
-  for (let i = 0; i < frei.length; i += SP) { const reihe = frei.slice(i, i + SP), h = Math.max(...reihe.map((o) => o.h)); reihe.forEach((o, j) => { o.x = 8 + j * (B + AB); o.y = y0; }); y0 += h + 14; unten = y0 - 14; }
-  liste.forEach((o) => { o.cx = o.x + B / 2; });
-  lagen.forEach((l) => l.forEach((o) => { if (o.leer) o.cx = o.x + o.b / 2; }));
-  const HO = unten + 10;
-  const w = U.wahl, an = new Set(), anK = new Set();
-  if (w) {
-    if (w.typ === 'kante') { li.forEach((k) => { if (k.hid === w.id) { anK.add(k.id); an.add(k.von); an.add(k.nach); } }); liste.forEach((o) => { if (o.punkte.some((p) => p.k.hid === w.id)) an.add(o.id); }); }
-    else if (w.typ === 'quelle') liste.forEach((o) => { if (o.punkte.some((p) => p.e === w.id)) an.add(o.id); });
-    else { const id = (w.typ === 'merkmal' ? 'm:' : 'k:') + w.id; an.add(id); li.forEach((k) => { if (k.von === id || k.nach === id) { anK.add(k.id); an.add(k.von); an.add(k.nach); } }); }
-  }
-  let pfade = '', pillen = '';
-  liste.forEach((o) => {
-    const ein = li.filter((k) => k.nach === o.id).sort((a, b) => kn[a.von].cx - kn[b.von].cx);
-    ein.forEach((k, i) => {
-      const q = kn[k.von], aus = li.filter((x) => x.von === q.id).sort((a, b) => kn[a.nach].cx - kn[b.nach].cx), j = aus.indexOf(k);
-      const x1 = q.x + (B * (j + 1)) / (aus.length + 1), y1 = q.y + q.h, x2 = o.x + (B * (i + 1)) / (ein.length + 1), y2 = o.y - 8;
-      const kl = `ka ka-${k.typ}${k.p < 0 ? ' neg' : k.p > 0 ? ' pos' : ''}${anK.has(k.id) ? ' an' : ''}${k.aus ? ' aus' : ''}`, dick = k.typ === 'hinweis' ? 1.2 + Math.min(3, Math.abs(k.p || 0) / 2.5) : 1.2;
-      /* Weg: vom Knoten über die freien Plätze der Zwischenreihen zum Ziel, jeweils als weicher Bogen. */
-      let d = `M${r1(x1)},${r1(y1)}`, ax = x1, ay = y1;
-      const bogen = (bx, by) => { const c = Math.max(22, (by - ay) * 0.45); d += ` C${r1(ax)},${r1(ay + c)} ${r1(bx)},${r1(by - c)} ${r1(bx)},${r1(by)}`; return c; };
-      k.weg.forEach((z) => { const zx = z.x + z.b / 2; bogen(zx, z.ry - 6); d += ` L${r1(zx)},${r1(z.ry + z.rh + 6)}`; ax = zx; ay = z.ry + z.rh + 6; });
-      const lx = ax, ly = ay, c = bogen(x2, y2);
-      pfade += `<path class="${kl}" style="stroke-width:${r1(dick)}" d="${d}"/><path class="${kl} spitze" d="M${r1(x2)},${r1(y2 + 8)} l-4.5,-9 h9 z"/>`;
-      const text = k.text;
-      /* Bei Knoten mit vielen Eingängen erscheinen die Schilder erst, wenn der Knoten oder die Kante gewählt ist. */
-      if (!text || (ein.length > VIELE && !anK.has(k.id))) return;
-      /* Schild auf der Linie; bei mehreren Linien in denselben Knoten versetzt, damit sich die Schilder nicht decken. */
-      const t = ein.length > VIELE ? 0.1 + (0.8 * (i + 1)) / (ein.length + 1) : 0.25 + (0.5 * (i + 1)) / (ein.length + 1), u = 1 - t, bz = (a, b2, c2, d) => u * u * u * a + 3 * u * u * t * b2 + 3 * u * t * t * c2 + t * t * t * d;
-      /* Das Schild sitzt auf dem letzten Bogen vor dem Ziel, so brauchen lange Linien keinen breiten Platz in den Reihen dazwischen. */
-      const bw = Math.round(text.length * 5.9 + 12), mx = bz(lx, lx, x2, x2), my = bz(ly, ly + c, y2 - c, y2), x = mx - bw / 2;
-      const klick = k.hid ? `data-a="wahl" data-typ="kante" data-id="${esc(k.hid)}"` : `data-a="wahl" data-typ="${o.typ}" data-id="${esc(o.wid)}"`;
-      pillen += `<g class="pille pille-${k.typ}${k.gruppe ? ' gr' : ''}${anK.has(k.id) ? ' an' : ''}${w && w.typ === 'kante' && w.id === k.hid ? ' sel' : ''}${k.aus ? ' aus' : ''}" ${klick} tabindex="0" role="button" aria-label="Verbindung ${esc(q.name)} nach ${esc(o.name)}, ${esc(text)}"><title>${esc(q.name)} → ${esc(o.name)}${k.gruppe ? ', Gruppe ' + esc(k.gruppe) : ''}${k.aus ? ', abgeschaltet' : ''}</title><rect x="${r1(x)}" y="${r1(my - 8)}" width="${bw}" height="16" rx="8"/><text x="${r1(mx)}" y="${r1(my + 3.6)}" text-anchor="middle">${esc(text)}</text></g>`;
-    });
+  if (!aus.has('sensor')) sicht.forEach((o) => {
+    if (!o.punkte.length) return;
+    if (N.einzeln || N.auf.includes(o.id)) {
+      o.punkte.forEach((p, i) => {
+        const sid = 's:' + p.e, name = (Q[p.e] && Q[p.e].name) || p.e;
+        /* Ein Sensor für mehrere Knoten steht nur einmal da; seine Farbe zeigt das Stärkste, was er gerade gibt. */
+        const alt = sensorDa.get(sid);
+        if (!alt) { const n = { group: 'nodes', data: { id: sid, typ: 'sensor', e: p.e, hid: p.k.hid || '', label: name, info: p.titel, such: name + ' ' + p.e, cls: p.cls }, classes: `sensor ${p.cls}` }; sensorDa.set(sid, n); els.push(n); }
+        else if (RANG.indexOf(p.cls) < RANG.indexOf(alt.data.cls)) { alt.data.cls = p.cls; alt.classes = `sensor ${p.cls}`; alt.data.info += '; ' + p.titel; }
+        else alt.data.info += '; ' + p.titel;
+        els.push({ group: 'edges', data: { id: `se:${o.id}:${i}`, source: sid, target: o.id, label: p.k.label || '', hid: p.k.hid || '', typ: 'sensor', breite: 1, info: p.titel }, classes: `sk ${p.cls}${p.k.typ === 'loslassen' ? ' loslassen' : ''}` });
+      });
+    } else {
+      const n = (c) => o.punkte.filter((p) => p.cls === c).length, teile = [n('pos') && `${n('pos')} dafür`, n('neg') && `${n('neg')} dagegen`].filter(Boolean).join(', ');
+      els.push({ group: 'nodes', data: { id: 'b:' + o.id, typ: 'buendel', ziel: o.id, label: `${o.punkte.length} Sensor${o.punkte.length > 1 ? 'en' : ''}`, hids: ' ' + o.punkte.map((p) => p.k.hid || '').join(' ') + ' ', such: o.punkte.map((p) => ((Q[p.e] && Q[p.e].name) || '') + ' ' + p.e).join(' '), info: `${o.punkte.length} Sensoren für „${o.name}“${teile ? ' (' + teile + ')' : ''}. Anklicken zeigt sie einzeln.` }, classes: `buendel${n('pos') ? ' pos' : ''}${n('neg') ? ' neg' : ''}` });
+      els.push({ group: 'edges', data: { id: 'be:' + o.id, source: 'b:' + o.id, target: o.id, label: '', hid: '', typ: 'buendel', breite: 1, info: '' }, classes: 'bk' });
+    }
   });
-  const knoten = liste.map((o) => {
-    const sel = w && w.typ === o.typ && w.id === o.wid;
-    const punkte = o.punkte.map((p) => { const selP = w && ((w.typ === 'kante' && p.k.hid === w.id) || (w.typ === 'quelle' && p.e === w.id)); return `<button class="sp sp-${p.cls}${selP ? ' sel' : ''}" ${p.k.hid ? `data-a="wahl" data-typ="kante" data-id="${esc(p.k.hid)}"` : `data-a="wahl" data-typ="quelle" data-id="${esc(p.e)}"`} title="${esc(p.titel)}" aria-label="Sensor ${esc(p.titel)}"></button>`; }).join('');
-    return `<div class="gk gk-${o.kl}${an.has(o.id) ? ' an' : ''}${sel ? ' sel' : ''}" style="left:${r1(o.x)}px;top:${r1(o.y)}px;width:${B}px;height:${o.h}px"><button class="gk-kopf" data-a="wahl" data-typ="${o.typ}" data-id="${esc(o.wid)}" title="${esc(o.name)}"><span class="kn-n">${esc(o.name)}</span><span class="kn-s"><i class="punkt${o.z ? ' z-' + o.z : ''}"></i>${esc(o.st)}</span></button>${punkte ? `<div class="gk-punkte">${punkte}</div>` : ''}</div>`;
-  }).join('');
-  const sensoren = liste.reduce((s, o) => s + o.punkte.length, 0);
-  const freiKopf = frei.length ? `<span class="spalte-kopf" style="left:8px;top:${freiOben - 22}px">${netz.length ? 'Stehen noch für sich (mit keinem anderen Knoten verknüpft)' : 'Noch ist kein Knoten mit einem anderen verknüpft'}</span>` : '';
-  return `<div class="netz-layout"><section class="karte"><header><h2>Schlussnetz</h2><small>${liste.length} Knoten, ${li.length} Verbindungen, ${sensoren} Sensoren</small></header>
-    <div class="karte-in">${vorschau}<details class="hilfe" id="netz-hilfe"><summary>So wird gerechnet</summary><p class="klein">Einen Kasten, einen Sensorpunkt oder ein Schild anklicken: Rechts erscheinen die Einstellungen. Jede Kante gibt Punkte von −10 bis +10: einen Wert, wenn die Quelle zutrifft, und einen, wenn sie nicht zutrifft. „Weiß nicht“ gibt nie Punkte. Die Summe wird zur Wahrscheinlichkeit: 0 Punkte sind 50 %, +3 sind 95 %, −3 sind 5 %.</p></details><div class="legende"><span>Linie: Ein Knoten baut auf einem anderen auf (blau stützt, orange spricht dagegen). Schild anklicken: Gewicht ändern. Bei Knoten mit vielen Eingängen erscheinen die Schilder, wenn du den Knoten anklickst</span><span><i class="lg-nw"></i>gestrichelt: zählt nur, wenn der Knoten davor zutrifft</span><span><i class="lg-los"></i>orange gepunktet: lässt eine Erinnerung los</span><span><b class="sp sp-pos"></b>Sensor spricht gerade dafür</span><span><b class="sp sp-neg"></b>dagegen</span><span><b class="sp sp-null"></b>gibt gerade nichts</span><span><b class="sp sp-ruht"></b>ruht</span><span><b class="sp sp-unb"></b>weiß nicht</span></div>
-    <div class="rollen" id="netz-rahmen"><div class="netz${w ? ' hat-wahl' : ''}" style="width:${r1(BR)}px;height:${r1(HO)}px">
-      <svg class="netz-svg" width="${r1(BR)}" height="${r1(HO)}" role="group" aria-label="Verbindungen des Schlussnetzes">${pfade}${pillen}</svg>
-      ${freiKopf}${knoten}
-    </div></div></div></section>
-    ${w ? `<aside class="karte editor" id="editor" aria-label="Einstellungen"><div class="karte-in">${vEditor(D, U, M, K)}</div></aside>` : ''}</div>`;
+  els.forEach((e) => { if (e.data.typ === 'sensor' && els.filter((x) => x.data.source === e.data.id).length > 1) e.data.hid = ''; });
+  return { els, knoten: liste.length, sichtbar: sicht.length, verbindungen: li.length, sensoren: liste.reduce((s, o) => s + o.punkte.length, 0) };
+}
+function vNetz(D, U) {
+  const N = nzZust(U), vorschau = U.vorschau ? '<p class="hinweis">Vorschau des Vorschlags aus dem KI-Dialog, noch nicht übernommen. Neue Knoten zeigen noch keine Antwort.</p><div class="knoepfe"><button class="k haupt" data-a="vorschau-ende">Zurück zum Gespräch</button></div>' : '';
+  const g = netzElemente(D, U);
+  if (!g.knoten) return `<section class="karte">${leer('Das Regelwerk ist leer. Unter „KI-Dialog“ lässt sich ein Anfang finden.')}</section>`;
+  const w = U.vorschau ? null : U.wahl, knotenGewaehlt = w && (w.typ === 'knoten' || w.typ === 'merkmal');
+  const art = NZ_ARTEN.map(([id, t]) => `<button class="nz-art" data-a="nz-art" data-id="${id}" aria-pressed="${!N.aus.includes(id)}">${t}</button>`).join('');
+  const leiste = `<div class="nz-leiste">
+      <input type="search" id="nz-suche" data-nz="suche" value="${esc(N.suche)}" placeholder="Knoten oder Sensor suchen" aria-label="Im Netz suchen">
+      <span class="nz-gruppe" role="group" aria-label="Zeigen">${art}</span>
+      <span class="nz-gruppe"><button class="k" data-a="nz-sensoren">${N.einzeln ? 'Sensoren bündeln' : 'Sensoren einzeln'}</button>
+      <button class="k${N.fokus ? ' haupt' : ''}" data-a="nz-fokus"${knotenGewaehlt || N.fokus ? '' : ' disabled'} title="Nur zeigen, worauf der gewählte Knoten aufbaut und was ihn nutzt">${N.fokus ? 'Ganzes Netz' : 'Nur Umfeld'}</button>
+      <button class="k" data-a="nz-richtung" title="Leserichtung umschalten">${N.richtung === 'LR' ? 'Von oben nach unten' : 'Von links nach rechts'}</button></span>
+      <span class="nz-gruppe nz-zoom"><button class="k" data-a="nz-zoom" data-id="1.25" aria-label="Vergrößern">+</button><button class="k" data-a="nz-zoom" data-id="0.8" aria-label="Verkleinern">−</button><button class="k" data-a="nz-fit">Alles zeigen</button></span></div>`;
+  const legende = `<div class="legende"><span><i class="lg-kn"></i>Frage</span><span><i class="lg-kn lg-ort"></i>Ort</span><span><i class="lg-kn lg-zust"></i>Gedächtnis</span><span><i class="lg-kn lg-mm"></i>Merkmal</span><span><i class="lg-kn lg-ja"></i>gerade „Ja“ bzw. sicher</span><span><i class="lg-kn lg-unb"></i>weiß nicht</span><span><i class="lg-pos"></i>stützt</span><span><i class="lg-neg"></i>spricht dagegen</span><span><i class="lg-nw"></i>nur wenn</span><span><i class="lg-los"></i>lässt los</span><span><b class="sp sp-pos"></b>Sensor dafür</span><span><b class="sp sp-neg"></b>dagegen</span><span><b class="sp sp-null"></b>gibt nichts</span><span><b class="sp sp-unb"></b>weiß nicht</span></div>`;
+  return `<div class="netz-layout"><section class="karte"><header><h2>Schlussnetz</h2><small>${g.knoten} Knoten${g.sichtbar < g.knoten ? `, ${g.sichtbar} gezeigt` : ''}, ${g.verbindungen} Verbindungen, ${g.sensoren} Sensoren</small></header>
+    <div class="karte-in">${vorschau}${leiste}
+    <div id="cy-platz" class="nz-graf" role="img" aria-label="Netzgrafik. Ziehen verschiebt, Mausrad oder zwei Finger zoomen. Suche mit Eingabetaste wählt den ersten Treffer."><p class="leer">Netz wird gezeichnet …</p></div>
+    <p class="nz-info klein" id="nz-info" aria-live="polite">Knoten anklicken: Einstellungen. Sensor-Bündel anklicken: Sensoren einzeln. Ziehen verschiebt, Mausrad zoomt.</p>
+    ${legende}
+    <details class="hilfe" id="netz-hilfe"><summary>So wird gerechnet</summary><p class="klein">Jede Kante gibt Punkte von −10 bis +10: einen Wert, wenn die Quelle zutrifft, und einen, wenn sie nicht zutrifft. „Weiß nicht“ gibt nie Punkte. Die Summe wird zur Wahrscheinlichkeit: 0 Punkte sind 50 %, +3 sind 95 %, −3 sind 5 %. Gestrichelt: zählt nur, wenn der Knoten davor zutrifft.</p></details>
+    </div></section>
+    ${w ? `<aside class="karte editor" id="editor" aria-label="Einstellungen"><div class="karte-in">${vEditor(D, U, modell(D.netz), kanten(modell(D.netz)))}</div></aside>` : ''}</div>`;
+}
+/* Farben aus dem Thema lesen; Cytoscape versteht nur einfache Farbangaben, darum über ein Canvas umrechnen. */
+function cyFarben(el) {
+  const cs = getComputedStyle(el), c = document.createElement('canvas').getContext('2d');
+  const f = (v, s) => { c.fillStyle = s; c.fillStyle = (cs.getPropertyValue(v) || '').trim() || s; return c.fillStyle; };
+  const rgb = (x) => { c.fillStyle = x; const h = c.fillStyle; if (h[0] === '#') return [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); return (h.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number); };
+  const mix = (a, b, t) => { const A = rgb(a), B = rgb(b); return `rgb(${A.map((v, i) => Math.round(v * t + B[i] * (1 - t))).join(',')})`; };
+  const F = { akzent: f('--hb-akzent', '#0277bd'), gegen: f('--hb-gegen', '#c8772a'), warn: f('--hb-warn', '#a86400'), text: f('--hb-text', '#1a1f25'), text2: f('--hb-text2', '#5a6671'), linie: f('--hb-linie', '#dce1e7'), karte: f('--hb-karte', '#ffffff'), element: f('--hb-element', '#ffffff'), flaeche: f('--hb-flaeche', '#edf0f4'), fokus: f('--hb-fokus', '#0277bd') };
+  F.ja = mix(F.akzent, F.element, 0.2); F.mm = mix(F.text2, F.flaeche, 0.08);
+  return F;
+}
+function cyStil(F) {
+  return [
+    { selector: 'node', style: { label: 'data(label)', color: F.text, 'font-size': 12, 'font-family': 'Roboto, "Segoe UI", system-ui, sans-serif', 'text-wrap': 'wrap', 'text-valign': 'center', 'text-halign': 'center', 'min-zoomed-font-size': 6 } },
+    { selector: 'node.kn', style: { shape: 'round-rectangle', width: 210, height: 'data(h)', 'text-max-width': 192, 'background-color': F.element, 'border-width': 1.5, 'border-color': F.text2 } },
+    { selector: 'node.frage', style: { 'border-color': F.akzent } },
+    { selector: 'node.ortsfrage', style: { shape: 'round-tag', 'border-color': F.akzent } },
+    { selector: 'node.zustand', style: { shape: 'barrel', 'border-color': F.akzent, 'border-width': 2.5 } },
+    { selector: 'node.merkmal', style: { shape: 'cut-rectangle', 'background-color': F.mm, 'border-color': F.linie, width: 190, 'text-max-width': 172 } },
+    { selector: 'node.ja', style: { 'background-color': F.ja } },
+    { selector: 'node.unb', style: { 'border-color': F.warn, 'border-style': 'dashed' } },
+    { selector: 'node.aus', style: { opacity: 0.5 } },
+    { selector: 'node.buendel', style: { shape: 'round-rectangle', width: 84, height: 24, 'font-size': 11, color: F.text2, 'background-color': F.flaeche, 'border-width': 1, 'border-style': 'dashed', 'border-color': F.text2 } },
+    { selector: 'node.buendel.pos', style: { 'border-color': F.akzent, 'border-style': 'solid' } },
+    { selector: 'node.buendel.neg', style: { 'border-color': F.gegen } },
+    { selector: 'node.sensor', style: { shape: 'ellipse', width: 14, height: 14, 'font-size': 10, color: F.text2, 'text-valign': 'bottom', 'text-margin-y': 3, 'text-wrap': 'ellipsis', 'text-max-width': 130, 'background-color': F.element, 'border-width': 1.5, 'border-color': F.text2, 'min-zoomed-font-size': 9 } },
+    { selector: 'node.sensor.pos', style: { 'background-color': F.akzent, 'border-color': F.akzent } },
+    { selector: 'node.sensor.neg', style: { 'background-color': F.gegen, 'border-color': F.gegen } },
+    { selector: 'node.sensor.unb', style: { shape: 'round-rectangle', 'background-color': F.warn, 'border-color': F.warn } },
+    { selector: 'node.sensor.ruht', style: { 'border-style': 'dashed' } },
+    { selector: 'node.sensor.aus', style: { opacity: 0.4 } },
+    { selector: 'edge', style: { width: 'data(breite)', 'curve-style': 'bezier', 'line-color': F.text2, 'target-arrow-color': F.text2, 'target-arrow-shape': 'triangle', 'arrow-scale': 0.8, opacity: 0.8, label: 'data(label)', 'font-size': 10, color: F.text, 'text-background-color': F.karte, 'text-background-opacity': 1, 'text-background-padding': 2, 'text-background-shape': 'round-rectangle', 'min-zoomed-font-size': 8 } },
+    { selector: 'edge.pos', style: { 'line-color': F.akzent, 'target-arrow-color': F.akzent } },
+    { selector: 'edge.neg, edge.loslassen', style: { 'line-color': F.gegen, 'target-arrow-color': F.gegen } },
+    { selector: 'edge.nurwenn, edge.tor, edge.eingang', style: { 'line-style': 'dashed', 'line-dash-pattern': [6, 4] } },
+    { selector: 'edge.loslassen', style: { 'line-style': 'dotted' } },
+    { selector: 'edge.aus', style: { opacity: 0.35, 'line-style': 'dotted' } },
+    { selector: 'edge.sk', style: { opacity: 0.45, 'arrow-scale': 0.5, 'min-zoomed-font-size': 14 } },
+    { selector: 'edge.sk.pos', style: { opacity: 0.8 } },
+    { selector: 'edge.sk.neg', style: { opacity: 0.8 } },
+    { selector: 'edge.bk', style: { 'line-style': 'dashed', opacity: 0.5, 'arrow-scale': 0.5 } },
+    { selector: '.blass', style: { opacity: 0.12 } },
+    { selector: 'edge.an', style: { opacity: 1, 'z-index': 10, 'min-zoomed-font-size': 0 } },
+    { selector: 'node.an', style: { opacity: 1 } },
+    { selector: 'node.sel', style: { 'border-width': 4, 'border-color': F.fokus, 'underlay-color': F.fokus, 'underlay-opacity': 0.18, 'underlay-padding': 6 } },
+    { selector: 'edge.sel', style: { width: 4, 'line-color': F.fokus, 'target-arrow-color': F.fokus, 'z-index': 11 } },
+    { selector: 'node.treffer', style: { 'underlay-color': F.warn, 'underlay-opacity': 0.35, 'underlay-padding': 8 } },
+  ];
 }
 function regler(e, text, wert, min, max, step, anz) { return `<div class="regler"><label for="r-${e}">${esc(text)}<output id="o-${e}">${esc(anz)}</output></label><input type="range" id="r-${e}" data-e="${e}" min="${min}" max="${max}" step="${step}" value="${esc(wert)}"></div>`; }
 function zahlFeld(e, text, wert, einheit, step) { return `<div class="feld"><label class="fl" for="n-${e}">${esc(text)}</label><span class="mit-einheit"><input type="number" id="n-${e}" data-e="${e}" value="${esc(wert)}" step="${step || 1}">${einheit ? `<span>${esc(einheit)}</span>` : ''}</span></div>`; }
@@ -772,6 +803,15 @@ select,input[type=time],input[type=password]{font:inherit;color:var(--hb-text);b
 .tr:hover{box-shadow:var(--hb-erhaben)}.tr span:first-child{display:flex;flex-direction:column;min-width:0}.tr b{font-weight:500}
 .punkte{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px}.punkte.schlecht{color:var(--hb-schlecht)}.punkte.warn{color:var(--hb-warn)}
 #meldung{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;background:var(--hb-text);color:var(--hb-bg);border-radius:8px;padding:9px 16px;font-size:13px;max-width:calc(100vw - 32px);opacity:0;pointer-events:none;transition:opacity .2s;z-index:10}
+.nz-leiste{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.nz-leiste input[type=search]{flex:1 1 220px;max-width:340px;font:inherit;color:var(--hb-text);background:var(--hb-flaeche);border:0;box-shadow:var(--hb-mulde);border-radius:12px;padding:8px 10px}
+.nz-gruppe{display:inline-flex;flex-wrap:wrap;gap:6px}.nz-zoom .k{min-width:42px}
+.nz-art{font:inherit;font-size:13px;border:0;border-radius:99px;padding:6px 12px;cursor:pointer;background:var(--hb-element);color:var(--hb-text2);box-shadow:var(--hb-erhaben-s);text-decoration:line-through}
+.nz-art[aria-pressed="true"]{color:var(--hb-text);text-decoration:none;background:color-mix(in srgb,var(--hb-akzent) 14%,var(--hb-element));box-shadow:var(--hb-gedrueckt)}
+.nz-graf{width:100%;height:max(420px,calc(100vh - 330px));background:var(--hb-flaeche);box-shadow:var(--hb-mulde);border-radius:12px;overflow:hidden;position:relative}
+.nz-info{min-height:1.45em}
+.legende i.lg-kn{width:16px;height:11px;border:1.5px solid var(--hb-akzent);border-radius:3px;background:var(--hb-element)}.legende i.lg-ort{border-radius:3px 8px 8px 3px}.legende i.lg-zust{border-radius:7px;border-width:2.5px}
+.legende i.lg-mm{border-color:var(--hb-linie);background:var(--hb-flaeche)}.legende i.lg-ja{background:color-mix(in srgb,var(--hb-akzent) 20%,var(--hb-element))}.legende i.lg-unb{border-color:var(--hb-warn);border-style:dashed}
+.legende i.lg-pos{width:22px;height:0;border-top:2.5px solid var(--hb-akzent);border-radius:0}.legende i.lg-neg{width:22px;height:0;border-top:2.5px solid var(--hb-gegen);border-radius:0}
 #meldung.da{opacity:1}@media (prefers-reduced-motion:reduce){#meldung{transition:none}}
 `;
 
@@ -793,6 +833,7 @@ class HomeBrainPanel extends Basis {
       s.innerHTML = `<style>${STIL}</style><div class="seite" id="seite"><div class="kopf"><button class="menue" data-a="menue" aria-label="Menü">☰</button><h1>HomeBrain</h1><span class="stand" id="stand"></span><span class="rechts"><button class="k" data-a="neu-laden">Aktualisieren</button></span></div><div class="reiter" role="tablist" id="reiter"></div><main id="inhalt"><p class="leer">Lädt …</p></main></div><div id="meldung" role="status" aria-live="polite"></div>`;
       s.addEventListener('click', (ev) => this._klick(ev));
       s.addEventListener('keydown', (ev) => { const g = ev.target.closest && ev.target.closest('g.pille'); if (g && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); this._aktion(g.dataset); } });
+      s.addEventListener('keydown', (ev) => { if (ev.target && ev.target.id === 'nz-suche' && ev.key === 'Enter') { ev.preventDefault(); this._netzSuchen(); } });
       s.addEventListener('keydown', (ev) => { if (ev.target && ev.target.id === 'ki-text' && ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); this._aktion({ a: 'ki-senden' }); } });
       s.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && this.U.wahl) { ev.preventDefault(); this._aktion({ a: 'schliessen' }); } });
       s.addEventListener('input', (ev) => this._eingabe(ev));
@@ -806,6 +847,90 @@ class HomeBrainPanel extends Basis {
     if (this._hass && !this._geladen) { this._geladen = true; this._start(); }
   }
   disconnectedCallback() { clearInterval(this._takt); if (this._ro) this._ro.disconnect(); }
+  /* Netzgrafik in den Platzhalter setzen. Der Graf bleibt zwischen zwei Zeichnungen bestehen (Zoom und Lage bleiben);
+     neu angeordnet wird nur, wenn sich Knoten, Verbindungen oder die Richtung ändern. */
+  async _netzBau() {
+    const platz = this.$('#cy-platz');
+    if (!platz || typeof document === 'undefined' || !document.createElement) return;
+    let cytoscape;
+    try { cytoscape = await ladeCy(); } catch (err) { platz.innerHTML = leer('Die Netzgrafik ließ sich nicht laden: ' + ((err && err.message) || err)); return; }
+    if (!platz.isConnected) return;
+    /* Der Platzhalter wird zum Rahmen des Grafen; nach jedem Neuzeichnen wird der Graf in den neuen Rahmen gehängt. */
+    platz.innerHTML = '';
+    this._cyDiv = platz;
+    const U = this.U, N = nzZust(U), g = netzElemente(this.D, U), sig = N.richtung + '|' + g.els.map((e) => e.data.id).join('|');
+    const F = cyFarben(this), fs = JSON.stringify(F);
+    let cy = this._cy;
+    if (!cy) {
+      cy = this._cy = cytoscape({ container: this._cyDiv, style: cyStil(F), minZoom: 0.08, maxZoom: 3, boxSelectionEnabled: false, autounselectify: true });
+      this._cyF = fs;
+      cy.on('tap', 'node', (ev) => this._netzTipp(ev.target.data()));
+      cy.on('tap', 'edge', (ev) => { const d = ev.target.data(); if (d.hid && !this.U.vorschau) this._aktion({ a: 'wahl', typ: 'kante', id: d.hid }); });
+      cy.on('tap', (ev) => { if (ev.target === cy && this.U.wahl) this._aktion({ a: 'schliessen' }); });
+      cy.on('mouseover', 'node, edge', (ev) => { this._cyDiv.style.cursor = 'pointer'; const i = this.$('#nz-info'), t = ev.target.data('info'); if (i && t) i.textContent = t; });
+      cy.on('mouseout', 'node, edge', () => { this._cyDiv.style.cursor = ''; });
+    } else {
+      if (cy.container() !== platz) { cy.unmount(); cy.mount(platz); }
+      cy.resize();
+      if (this._cyF !== fs) { this._cyF = fs; cy.style(cyStil(F)); }
+    }
+    if (sig !== this._cySig) {
+      this._cySig = sig;
+      cy.batch(() => { cy.elements().remove(); cy.add(g.els); });
+      cy.layout({ name: 'dagre', rankDir: N.richtung, nodeSep: 14, rankSep: 70, edgeSep: 8, ranker: 'network-simplex', fit: true, padding: 24, animate: false, edgeWeight: (e) => (e.hasClass('bk') || e.hasClass('sk') ? 12 : 1) }).run();
+    } else cy.batch(() => g.els.forEach((e) => { const x = cy.getElementById(e.data.id); x.data(e.data); x.classes(e.classes); }));
+    this._netzMarke();
+    /* Den gewählten Knoten mit seinen Nachbarn in den freien Teil neben dem Einstellungsblatt holen,
+       wenn er dort nicht schon ganz zu sehen ist. */
+    const w = U.wahl, key = w ? w.typ + ':' + w.id : '';
+    if (key && key !== this._cyWahl) {
+      const an = cy.$('.an').length ? cy.$('.an') : cy.$('.sel'), ed = this.$('#editor'), rand = ed && !this._narrow ? ed.offsetWidth + 32 : 0;
+      if (an.nonempty()) {
+        const W = Math.max(200, cy.width() - rand), H = cy.height(), r = an.renderedBoundingBox(), P = 30;
+        if (r.x1 < 0 || r.y1 < 0 || r.x2 > W || r.y2 > H) {
+          const bb = an.boundingBox(), z = Math.max(cy.minZoom(), Math.min(1.2, (W - 2 * P) / bb.w, (H - 2 * P) / bb.h));
+          cy.animate({ zoom: z, pan: { x: W / 2 - z * (bb.x1 + bb.w / 2), y: H / 2 - z * (bb.y1 + bb.h / 2) } }, { duration: 300 });
+        }
+      }
+    }
+    this._cyWahl = key;
+  }
+  _netzTipp(d) {
+    const N = nzZust(this.U);
+    if (d.typ === 'buendel') { N.auf = N.auf.includes(d.ziel) ? N.auf.filter((x) => x !== d.ziel) : [...N.auf, d.ziel]; this.zeichne(); return; }
+    if (this.U.vorschau) return;
+    if (d.typ === 'sensor') { this._aktion(d.hid ? { a: 'wahl', typ: 'kante', id: d.hid } : { a: 'wahl', typ: 'quelle', id: d.e }); return; }
+    this._aktion({ a: 'wahl', typ: d.typ, id: d.wid });
+  }
+  /* Auswahl und Suchtreffer hervorheben, ohne neu anzuordnen. */
+  _netzMarke() {
+    const cy = this._cy, U = this.U, N = nzZust(U);
+    if (!cy) return;
+    const w = U.vorschau ? null : U.wahl, s = String(N.suche || '').trim().toLowerCase();
+    cy.batch(() => {
+      cy.elements().removeClass('blass an sel treffer');
+      let an = null;
+      if (w && w.typ === 'kante') {
+        const ed = cy.edges().filter((e) => e.data('hid') === w.id), bd = cy.nodes().filter((n) => String(n.data('hids') || '').includes(' ' + w.id + ' '));
+        ed.addClass('sel'); bd.addClass('sel'); an = ed.union(ed.connectedNodes()).union(bd.closedNeighborhood());
+      } else if (w) {
+        const n = cy.getElementById(w.typ === 'quelle' ? 's:' + w.id : (w.typ === 'merkmal' ? 'm:' : 'k:') + w.id);
+        if (n.nonempty()) { n.addClass('sel'); an = n.closedNeighborhood(); }
+      }
+      if (an && an.nonempty()) { cy.elements().difference(an).addClass('blass'); an.addClass('an'); }
+      if (s.length >= 2) cy.nodes().filter((n) => String(n.data('such') || '').toLowerCase().includes(s)).addClass('treffer');
+    });
+  }
+  /* Eingabetaste in der Suche: zu den Treffern fahren; ist es genau ein Knoten, ihn gleich wählen. */
+  _netzSuchen() {
+    const cy = this._cy;
+    if (!cy) return;
+    const t = cy.nodes('.treffer');
+    if (t.empty()) { this.melde('Nichts gefunden.'); return; }
+    cy.animate({ fit: { eles: t, padding: 80 } }, { duration: 300, complete: () => { if (cy.zoom() > 1.3) cy.zoom({ level: 1.3, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } }); } });
+    const kn = t.filter((n) => ['knoten', 'merkmal'].includes(n.data('typ')));
+    if (t.length === 1 && kn.length === 1 && !this.U.vorschau) this._netzTipp(kn[0].data());
+  }
   _breite() { const i = this.$('#inhalt'); return i ? i.clientWidth : 0; }
   $(s) { return this.shadowRoot.querySelector(s); }
   async ws(msg) { return this._hass.callWS(msg); }
@@ -827,7 +952,7 @@ class HomeBrainPanel extends Basis {
   }
   zeichne() {
     if (!this.shadowRoot) return;
-    const U = this.U, D = this.D, alt = this.$('#netz-rahmen'), sl = alt ? alt.scrollLeft : 0;
+    const U = this.U, D = this.D;
     const auf = [...this.shadowRoot.querySelectorAll('details[id][open]')].map((x) => x.id);
     this.$('#reiter').innerHTML = REITER.map(([id, t]) => `<button role="tab" aria-selected="${U.reiter === id}" data-a="reiter" data-id="${id}">${t}</button>`).join('');
     const rw = D.netz && D.netz.regelwerk, seite = this.$('#seite');
@@ -835,7 +960,7 @@ class HomeBrainPanel extends Basis {
     U.breite = this._breite();
     this.$('#stand').textContent = rw ? `Regelwerk Version ${rw.version}` : '';
     this.$('#inhalt').innerHTML = D.netz ? ANSICHT[U.reiter](D, U) : '<p class="leer">HomeBrain antwortet nicht. Bitte „Aktualisieren“ versuchen.</p>';
-    const neu = this.$('#netz-rahmen'); if (neu) neu.scrollLeft = sl;
+    if (U.reiter === 'netz' && D.netz) this._netzBau();
     auf.forEach((id) => { const x = this.shadowRoot.getElementById(id); if (x) x.open = true; });
   }
   /* Nach einer neuen Runde: ans Ende des Gesprächs rollen, Eingabefeld bereit. */
@@ -845,6 +970,7 @@ class HomeBrainPanel extends Basis {
     const t = ev.target, U = this.U;
     if (t.dataset && t.dataset.kd) { U.ki.neu[t.dataset.kd] = t.value; return; }
     if (t.dataset && t.dataset.es) { const erst = !U.es; U.es = U.es || { ...((this.D.auff && this.D.auff.einstellungen) || {}) }; U.es[t.dataset.es] = t.type === 'checkbox' ? t.checked : t.type === 'number' ? parseFloat(t.value) : t.value; if (erst) { const k = this.$('[data-a="es-speichern"]'); if (k) k.disabled = false; } return; }
+    if (t.dataset && t.dataset.nz === 'suche') { nzZust(U).suche = t.value; this._netzMarke(); return; }
     if (t.dataset && t.dataset.ki === 'suche') { U.ki.suche = t.value; const x = this.$('#ki-treffer'); if (x) x.innerHTML = kiTreffer(this.D, U.ki); return; }
     if (t.dataset && t.dataset.ki === 'woerterText') { const erst = U.ki.woerterText === null; U.ki.woerterText = t.value; if (erst) { const k = this.$('[data-a="ki-woerter"]'); if (k) k.disabled = false; } return; }
     if (t.dataset && t.dataset.ki) { U.ki[t.dataset.ki] = t.type === 'checkbox' ? t.checked : t.value; if (!['antwortText', 'dienst'].includes(t.dataset.ki)) U.ki.anfrage = null; return; }
@@ -888,7 +1014,13 @@ class HomeBrainPanel extends Basis {
       case 'rueck': U.rueck = U.rueck === d.id ? null : d.id; break;
       case 'melden': return this._mit('melden', async () => { await this.ws({ type: 'homebrain/melden', knoten: d.id, wert: d.wert }); U.rueck = null; await this.lade(); this.melde('Rückmeldung gespeichert. Sie steht als Prüfpunkt unter „Messen“.'); });
       case 'wahl': U.reiter = 'netz'; waehle(D, U, d.typ, d.id); this.zeichne(); if (typeof window !== 'undefined' && window.innerWidth <= 980) { const e = this.$('#editor'); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'start' }); } return;
-      case 'schliessen': U.wahl = null; U.entwurf = null; U.weg = null; break;
+      case 'schliessen': U.wahl = null; U.entwurf = null; U.weg = null; nzZust(U).fokus = false; break;
+      case 'nz-art': { const N = nzZust(U); N.aus = N.aus.includes(d.id) ? N.aus.filter((x) => x !== d.id) : [...N.aus, d.id]; break; }
+      case 'nz-sensoren': { const N = nzZust(U); if (N.einzeln || N.auf.length) { N.einzeln = false; N.auf = []; } else N.einzeln = true; break; }
+      case 'nz-fokus': { const N = nzZust(U); N.fokus = !N.fokus; break; }
+      case 'nz-richtung': { const N = nzZust(U); N.richtung = N.richtung === 'LR' ? 'TB' : 'LR'; break; }
+      case 'nz-zoom': if (this._cy) { const cy = this._cy; cy.zoom({ level: cy.zoom() * parseFloat(d.id), renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } }); } return;
+      case 'nz-fit': if (this._cy) this._cy.fit(undefined, 24); return;
       case 'verknuepfen': { const sel = this.$('#verkn'), q = sel && sel.value; if (!q) { this.melde('Bitte zuerst einen Knoten wählen.'); return; } return this._mit('speichern', async () => { const e = verknEintrag(modell(D.netz), d.id, q); await this.ws({ type: 'homebrain/hinzufuegen', art: 'hinweis', eintrag: e, grund: 'Panel: Knoten verknüpft' }); await this._gespeichert('Verknüpft. Das Gewicht lässt sich jetzt einstellen.'); waehle(D, U, 'kante', e.id); }); }
       case 'kante-weg': { if (!d.ja) { U.weg = d.id || null; break; } return this._mit('speichern', async () => { await this.ws({ type: 'homebrain/entfernen', art: 'hinweis', eintrag_id: d.id, grund: 'Panel: Kante entfernt' }); U.wahl = null; U.entwurf = null; U.weg = null; await this._gespeichert('Kante entfernt. Rücknahme unter „Verlauf“.'); }); }
       case 'pruefen': return this._mit('pruefen', async () => { const x = entwurfAenderung(D, U); if (!x) return; try { const r = await this.ws({ type: 'homebrain/nachrechnen', tage: 7, regelwerk: x.regelwerk }); U.entwurf.vergleich = r.vergleich || {}; U.entwurf.fehler = null; } catch (err) { U.entwurf.fehler = 'Nachrechnen ging nicht: ' + ((err && err.message) || err); } });
@@ -940,4 +1072,4 @@ class HomeBrainPanel extends Basis {
   }
 }
 if (typeof customElements !== 'undefined' && !customElements.get('homebrain-panel')) customElements.define('homebrain-panel', HomeBrainPanel);
-if (typeof globalThis !== 'undefined' && globalThis.__HOMEBRAIN_TEST__) globalThis.__HOMEBRAIN_TEST__ = { kiNachricht, kiBasis, kiText, ANSICHT, neuerZustand, waehle, entwurfAenderung, kandidatEintrag, modell, kanten, netzGraf, verknEintrag, nwKode, nwText, HomeBrainPanel };
+if (typeof globalThis !== 'undefined' && globalThis.__HOMEBRAIN_TEST__) globalThis.__HOMEBRAIN_TEST__ = { kiNachricht, kiBasis, kiText, ANSICHT, neuerZustand, waehle, entwurfAenderung, kandidatEintrag, modell, kanten, netzGraf, netzElemente, verknEintrag, nwKode, nwText, HomeBrainPanel };
