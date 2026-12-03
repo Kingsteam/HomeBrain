@@ -189,21 +189,16 @@ function netzGraf(D, M, K) {
   liste.forEach((o) => { o.stufe = stufe(o.id, new Set()); o.frei = !li.some((k) => k.von === o.id || k.nach === o.id); });
   return { kn, liste, li };
 }
-/* Das Netz als zoombarer Graf (Cytoscape, Anordnung mit dagre). vNetz liefert nur den Rahmen mit Leiste und Legende;
-   das Element baut den Graf danach in den Platzhalter (siehe _netzBau). Sensoren stehen gebündelt vor ihrem Knoten. */
+/* Das Netz als zoombarer Graf. Graphviz (dot) ordnet die Knoten in Stufen und führt die Linien als Kurven um die Kästen herum;
+   vNetz liefert nur den Rahmen mit Leiste und Legende, das Element legt das Bild danach in den Platzhalter (siehe _netzBau).
+   Sensoren stehen gebündelt vor ihrem Knoten. Farben kommen über CSS-Klassen aus dem Thema. */
 const LIB = '/homebrain_frontend/lib/';
-const CY_DATEIEN = ['cytoscape-3.35.0.min.js', 'cytoscape-dagre-4.1.0.min.js'];
+const GV_DATEI = 'graphviz-1.30.0.js';
 const NZ_ARTEN = [['frage', 'Fragen'], ['ortsfrage', 'Orte'], ['zustand', 'Gedächtnis'], ['merkmal', 'Merkmale'], ['sensor', 'Sensoren']];
-let cyLaden = null;
-function ladeCy() {
-  const w = typeof window !== 'undefined' ? window : {};
-  if (w.cytoscape && w.cytoscapeDagre) return Promise.resolve(w.cytoscape);
-  cyLaden = cyLaden || CY_DATEIEN.reduce((p, f) => p.then(() => new Promise((ok, nein) => {
-    const s = document.createElement('script'); s.src = LIB + f; s.onload = ok;
-    s.onerror = () => { cyLaden = null; nein(new Error('Bibliothek ' + f + ' fehlt')); };
-    document.head.appendChild(s);
-  })), Promise.resolve()).then(() => { if (!w.cytoscape('layout', 'dagre')) w.cytoscape.use(w.cytoscapeDagre); return w.cytoscape; });
-  return cyLaden;
+let gvLaden = null;
+function ladeGv() {
+  gvLaden = gvLaden || import(LIB + GV_DATEI).then((m) => m.Graphviz.load()).catch((err) => { gvLaden = null; throw err; });
+  return gvLaden;
 }
 function netzD(D, U) { return U.vorschau ? { ...D, vorschau: true, netz: { ...D.netz, regelwerk: U.vorschau } } : D; }
 const nzZust = (U) => (U.netz = U.netz || { suche: '', aus: [], einzeln: false, auf: [], richtung: 'LR', fokus: false });
@@ -266,60 +261,43 @@ function vNetz(D, U) {
   const legende = `<div class="legende"><span><i class="lg-kn"></i>Frage</span><span><i class="lg-kn lg-ort"></i>Ort</span><span><i class="lg-kn lg-zust"></i>Gedächtnis</span><span><i class="lg-kn lg-mm"></i>Merkmal</span><span><i class="lg-kn lg-ja"></i>gerade „Ja“ bzw. sicher</span><span><i class="lg-kn lg-unb"></i>weiß nicht</span><span><i class="lg-pos"></i>stützt</span><span><i class="lg-neg"></i>spricht dagegen</span><span><i class="lg-nw"></i>nur wenn</span><span><i class="lg-los"></i>lässt los</span><span><b class="sp sp-pos"></b>Sensor dafür</span><span><b class="sp sp-neg"></b>dagegen</span><span><b class="sp sp-null"></b>gibt nichts</span><span><b class="sp sp-unb"></b>weiß nicht</span></div>`;
   return `<div class="netz-layout"><section class="karte"><header><h2>Schlussnetz</h2><small>${g.knoten} Knoten${g.sichtbar < g.knoten ? `, ${g.sichtbar} gezeigt` : ''}, ${g.verbindungen} Verbindungen, ${g.sensoren} Sensoren</small></header>
     <div class="karte-in">${vorschau}${leiste}
-    <div id="cy-platz" class="nz-graf" role="img" aria-label="Netzgrafik. Ziehen verschiebt, Mausrad oder zwei Finger zoomen. Suche mit Eingabetaste wählt den ersten Treffer."><p class="leer">Netz wird gezeichnet …</p></div>
+    <div id="cy-platz" class="nz-graf" role="img" aria-label="Netzgrafik. Ziehen verschiebt, Mausrad oder zwei Finger zoomen. Die Suche mit Eingabetaste fährt zu den Treffern."><p class="leer">Netz wird gezeichnet …</p></div>
     <p class="nz-info klein" id="nz-info" aria-live="polite">Knoten anklicken: Einstellungen. Sensor-Bündel anklicken: Sensoren einzeln. Ziehen verschiebt, Mausrad zoomt.</p>
     ${legende}
     <details class="hilfe" id="netz-hilfe"><summary>So wird gerechnet</summary><p class="klein">Jede Kante gibt Punkte von −10 bis +10: einen Wert, wenn die Quelle zutrifft, und einen, wenn sie nicht zutrifft. „Weiß nicht“ gibt nie Punkte. Die Summe wird zur Wahrscheinlichkeit: 0 Punkte sind 50 %, +3 sind 95 %, −3 sind 5 %. Gestrichelt: zählt nur, wenn der Knoten davor zutrifft.</p></details>
     </div></section>
     ${w ? `<aside class="karte editor" id="editor" aria-label="Einstellungen"><div class="karte-in">${vEditor(D, U, modell(D.netz), kanten(modell(D.netz)))}</div></aside>` : ''}</div>`;
 }
-/* Farben aus dem Thema lesen; Cytoscape versteht nur einfache Farbangaben, darum über ein Canvas umrechnen. */
-function cyFarben(el) {
-  const cs = getComputedStyle(el), c = document.createElement('canvas').getContext('2d');
-  const f = (v, s) => { c.fillStyle = s; c.fillStyle = (cs.getPropertyValue(v) || '').trim() || s; return c.fillStyle; };
-  const rgb = (x) => { c.fillStyle = x; const h = c.fillStyle; if (h[0] === '#') return [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); return (h.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number); };
-  const mix = (a, b, t) => { const A = rgb(a), B = rgb(b); return `rgb(${A.map((v, i) => Math.round(v * t + B[i] * (1 - t))).join(',')})`; };
-  const F = { akzent: f('--hb-akzent', '#0277bd'), gegen: f('--hb-gegen', '#c8772a'), warn: f('--hb-warn', '#a86400'), text: f('--hb-text', '#1a1f25'), text2: f('--hb-text2', '#5a6671'), linie: f('--hb-linie', '#dce1e7'), karte: f('--hb-karte', '#ffffff'), element: f('--hb-element', '#ffffff'), flaeche: f('--hb-flaeche', '#edf0f4'), fokus: f('--hb-fokus', '#0277bd') };
-  F.ja = mix(F.akzent, F.element, 0.2); F.mm = mix(F.text2, F.flaeche, 0.08);
-  return F;
+function umbruch(text, n) {
+  const zeilen = [];
+  String(text).split('\n').forEach((absatz) => {
+    let z = '';
+    absatz.split(' ').forEach((w) => { if (z && (z + ' ' + w).length > n) { zeilen.push(z); z = w; } else z = z ? z + ' ' + w : w; });
+    zeilen.push(z);
+  });
+  return zeilen.join('\n');
 }
-function cyStil(F) {
-  return [
-    { selector: 'node', style: { label: 'data(label)', color: F.text, 'font-size': 12, 'font-family': 'Roboto, "Segoe UI", system-ui, sans-serif', 'text-wrap': 'wrap', 'text-valign': 'center', 'text-halign': 'center', 'min-zoomed-font-size': 6 } },
-    { selector: 'node.kn', style: { shape: 'round-rectangle', width: 210, height: 'data(h)', 'text-max-width': 192, 'background-color': F.element, 'border-width': 1.5, 'border-color': F.text2 } },
-    { selector: 'node.frage', style: { 'border-color': F.akzent } },
-    { selector: 'node.ortsfrage', style: { shape: 'round-tag', 'border-color': F.akzent } },
-    { selector: 'node.zustand', style: { shape: 'barrel', 'border-color': F.akzent, 'border-width': 2.5 } },
-    { selector: 'node.merkmal', style: { shape: 'cut-rectangle', 'background-color': F.mm, 'border-color': F.linie, width: 190, 'text-max-width': 172 } },
-    { selector: 'node.ja', style: { 'background-color': F.ja } },
-    { selector: 'node.unb', style: { 'border-color': F.warn, 'border-style': 'dashed' } },
-    { selector: 'node.aus', style: { opacity: 0.5 } },
-    { selector: 'node.buendel', style: { shape: 'round-rectangle', width: 84, height: 24, 'font-size': 11, color: F.text2, 'background-color': F.flaeche, 'border-width': 1, 'border-style': 'dashed', 'border-color': F.text2 } },
-    { selector: 'node.buendel.pos', style: { 'border-color': F.akzent, 'border-style': 'solid' } },
-    { selector: 'node.buendel.neg', style: { 'border-color': F.gegen } },
-    { selector: 'node.sensor', style: { shape: 'ellipse', width: 14, height: 14, 'font-size': 10, color: F.text2, 'text-valign': 'bottom', 'text-margin-y': 3, 'text-wrap': 'ellipsis', 'text-max-width': 130, 'background-color': F.element, 'border-width': 1.5, 'border-color': F.text2, 'min-zoomed-font-size': 9 } },
-    { selector: 'node.sensor.pos', style: { 'background-color': F.akzent, 'border-color': F.akzent } },
-    { selector: 'node.sensor.neg', style: { 'background-color': F.gegen, 'border-color': F.gegen } },
-    { selector: 'node.sensor.unb', style: { shape: 'round-rectangle', 'background-color': F.warn, 'border-color': F.warn } },
-    { selector: 'node.sensor.ruht', style: { 'border-style': 'dashed' } },
-    { selector: 'node.sensor.aus', style: { opacity: 0.4 } },
-    { selector: 'edge', style: { width: 'data(breite)', 'curve-style': 'bezier', 'line-color': F.text2, 'target-arrow-color': F.text2, 'target-arrow-shape': 'triangle', 'arrow-scale': 0.8, opacity: 0.8, label: 'data(label)', 'font-size': 10, color: F.text, 'text-background-color': F.karte, 'text-background-opacity': 1, 'text-background-padding': 2, 'text-background-shape': 'round-rectangle', 'min-zoomed-font-size': 8 } },
-    { selector: 'edge.pos', style: { 'line-color': F.akzent, 'target-arrow-color': F.akzent } },
-    { selector: 'edge.neg, edge.loslassen', style: { 'line-color': F.gegen, 'target-arrow-color': F.gegen } },
-    { selector: 'edge.nurwenn, edge.tor, edge.eingang', style: { 'line-style': 'dashed', 'line-dash-pattern': [6, 4] } },
-    { selector: 'edge.loslassen', style: { 'line-style': 'dotted' } },
-    { selector: 'edge.aus', style: { opacity: 0.35, 'line-style': 'dotted' } },
-    { selector: 'edge.sk', style: { opacity: 0.45, 'arrow-scale': 0.5, 'min-zoomed-font-size': 14 } },
-    { selector: 'edge.sk.pos', style: { opacity: 0.8 } },
-    { selector: 'edge.sk.neg', style: { opacity: 0.8 } },
-    { selector: 'edge.bk', style: { 'line-style': 'dashed', opacity: 0.5, 'arrow-scale': 0.5 } },
-    { selector: '.blass', style: { opacity: 0.12 } },
-    { selector: 'edge.an', style: { opacity: 1, 'z-index': 10, 'min-zoomed-font-size': 0 } },
-    { selector: 'node.an', style: { opacity: 1 } },
-    { selector: 'node.sel', style: { 'border-width': 4, 'border-color': F.fokus, 'underlay-color': F.fokus, 'underlay-opacity': 0.18, 'underlay-padding': 6 } },
-    { selector: 'edge.sel', style: { width: 4, 'line-color': F.fokus, 'target-arrow-color': F.fokus, 'z-index': 11 } },
-    { selector: 'node.treffer', style: { 'underlay-color': F.warn, 'underlay-opacity': 0.35, 'underlay-padding': 8 } },
-  ];
+/* Die Elemente als DOT-Text für Graphviz. Jedes Element bekommt eine Kennung (n3, e7) und seine Klassen fürs Aussehen. */
+function netzDot(els, richtung) {
+  const q = (t) => '"' + String(t).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '"';
+  const z = ['digraph netz {', `graph [rankdir=${richtung === 'TB' ? 'TB' : 'LR'}, splines=spline, nodesep=0.22, ranksep=${richtung === 'TB' ? 0.55 : 0.9}, pad=0.2, bgcolor=transparent, fontname="Helvetica", forcelabels=true];`,
+    'node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, margin="0.1,0.05", penwidth=1.3, width=2.6];', 'edge [fontname="Helvetica", fontsize=8.5, arrowsize=0.6];'];
+  els.forEach((e, i) => {
+    const d = e.data, k = e.classes;
+    if (e.group === 'nodes') {
+      if (d.typ === 'sensor') z.push(`${q(d.id)} [id="n${i}", class=${q(k)}, shape=circle, width=0.17, fixedsize=true, label="", xlabel=${q(umbruch(d.label, 24))}, fontsize=8.5];`);
+      else if (d.typ === 'buendel') z.push(`${q(d.id)} [id="n${i}", class=${q(k)}, label=${q(d.label)}, width=1.0, height=0.3, fontsize=9];`);
+      else {
+        const art = d.art === 'merkmal' ? ', style="filled,diagonals", width=2.4' : d.art === 'ortsfrage' ? ', shape=cds' : '';
+        z.push(`${q(d.id)} [id="n${i}", class=${q(k)}, label=${q(umbruch(d.label, 30))}${art}];`);
+      }
+    } else {
+      const st = /\bloslassen\b|\baus\b/.test(k) ? ', style=dotted' : /\bnurwenn\b|\btor\b|\beingang\b|\bbk\b/.test(k) ? ', style=dashed' : '';
+      z.push(`${q(d.source)} -> ${q(d.target)} [id="e${i}", class=${q(k)}, penwidth=${(d.breite || 1.2).toFixed(1)}${st}${d.label ? ', label=' + q(d.label) : ''}${/\b(bk|sk)\b/.test(k) ? ', weight=10' : ''}];`);
+    }
+  });
+  z.push('}');
+  return z.join('\n');
 }
 function regler(e, text, wert, min, max, step, anz) { return `<div class="regler"><label for="r-${e}">${esc(text)}<output id="o-${e}">${esc(anz)}</output></label><input type="range" id="r-${e}" data-e="${e}" min="${min}" max="${max}" step="${step}" value="${esc(wert)}"></div>`; }
 function zahlFeld(e, text, wert, einheit, step) { return `<div class="feld"><label class="fl" for="n-${e}">${esc(text)}</label><span class="mit-einheit"><input type="number" id="n-${e}" data-e="${e}" value="${esc(wert)}" step="${step || 1}">${einheit ? `<span>${esc(einheit)}</span>` : ''}</span></div>`; }
@@ -808,6 +786,26 @@ select,input[type=time],input[type=password]{font:inherit;color:var(--hb-text);b
 .nz-art{font:inherit;font-size:13px;border:0;border-radius:99px;padding:6px 12px;cursor:pointer;background:var(--hb-element);color:var(--hb-text2);box-shadow:var(--hb-erhaben-s);text-decoration:line-through}
 .nz-art[aria-pressed="true"]{color:var(--hb-text);text-decoration:none;background:color-mix(in srgb,var(--hb-akzent) 14%,var(--hb-element));box-shadow:var(--hb-gedrueckt)}
 .nz-graf{width:100%;height:max(420px,calc(100vh - 330px));background:var(--hb-flaeche);box-shadow:var(--hb-mulde);border-radius:12px;overflow:hidden;position:relative}
+.gv{touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}.gv.zieht{cursor:grabbing}.gv svg{position:absolute;left:0;top:0;transform-origin:0 0;overflow:visible}
+.gv g.node,.gv g.edge{cursor:pointer}.gv text{fill:var(--hb-text)}
+.gv g.node path,.gv g.node polygon,.gv g.node polyline,.gv g.node ellipse{fill:var(--hb-element);stroke:var(--hb-text2);stroke-width:1.3px}
+.gv g.node.frage path,.gv g.node.ortsfrage polygon,.gv g.node.zustand path{stroke:var(--hb-akzent)}.gv g.node.zustand path{stroke-width:2.6px}
+.gv g.node.merkmal polygon,.gv g.node.merkmal polyline{fill:var(--hb-flaeche);stroke:var(--hb-text2);stroke-width:1px}
+.gv g.node.ja path,.gv g.node.ja polygon{fill:color-mix(in srgb,var(--hb-akzent) 20%,var(--hb-element))}
+.gv g.node.unb path,.gv g.node.unb polygon{stroke:var(--hb-warn);stroke-dasharray:5 3}.gv g.node.aus{opacity:.5}
+.gv g.node.buendel path{fill:var(--hb-flaeche);stroke-dasharray:4 3;stroke-width:1px}.gv g.node.buendel text{fill:var(--hb-text2)}
+.gv g.node.buendel.pos path{stroke:var(--hb-akzent);stroke-dasharray:none}.gv g.node.buendel.neg path{stroke:var(--hb-gegen)}
+.gv g.node.sensor text{fill:var(--hb-text2)}.gv g.node.sensor.pos ellipse{fill:var(--hb-akzent);stroke:var(--hb-akzent)}.gv g.node.sensor.neg ellipse{fill:var(--hb-gegen);stroke:var(--hb-gegen)}
+.gv g.node.sensor.unb ellipse{fill:var(--hb-warn);stroke:var(--hb-warn)}.gv g.node.sensor.ruht ellipse{stroke-dasharray:3 2}.gv g.node.sensor.aus{opacity:.4}
+.gv g.edge path{stroke:var(--hb-text2);fill:none;opacity:.85}.gv g.edge polygon{fill:var(--hb-text2);stroke:var(--hb-text2)}
+.gv g.edge.pos path{stroke:var(--hb-akzent)}.gv g.edge.pos polygon{fill:var(--hb-akzent);stroke:var(--hb-akzent)}
+.gv g.edge.neg path,.gv g.edge.loslassen path{stroke:var(--hb-gegen)}.gv g.edge.neg polygon,.gv g.edge.loslassen polygon{fill:var(--hb-gegen);stroke:var(--hb-gegen)}
+.gv g.edge.bk path,.gv g.edge.sk path{opacity:.5}.gv g.edge.aus{opacity:.4}
+.gv g.edge text{paint-order:stroke;stroke:var(--hb-flaeche);stroke-width:3px;stroke-linejoin:round}
+.gv.fern g.edge text,.gv.fern g.node.sensor text{display:none}.gv.fern g.edge.an text{display:inline}
+.gv .blass{opacity:.13}.gv g.node.sel path,.gv g.node.sel polygon,.gv g.node.sel ellipse{stroke:var(--hb-fokus);stroke-width:4px}
+.gv g.edge.sel path{stroke:var(--hb-fokus);stroke-width:4px;opacity:1}.gv g.edge.an path{opacity:1}
+.gv g.node.treffer path,.gv g.node.treffer polygon,.gv g.node.treffer ellipse{stroke:var(--hb-warn);stroke-width:4px;stroke-dasharray:none}
 .nz-info{min-height:1.45em}
 .legende i.lg-kn{width:16px;height:11px;border:1.5px solid var(--hb-akzent);border-radius:3px;background:var(--hb-element)}.legende i.lg-ort{border-radius:3px 8px 8px 3px}.legende i.lg-zust{border-radius:7px;border-width:2.5px}
 .legende i.lg-mm{border-color:var(--hb-linie);background:var(--hb-flaeche)}.legende i.lg-ja{background:color-mix(in srgb,var(--hb-akzent) 20%,var(--hb-element))}.legende i.lg-unb{border-color:var(--hb-warn);border-style:dashed}
@@ -847,53 +845,117 @@ class HomeBrainPanel extends Basis {
     if (this._hass && !this._geladen) { this._geladen = true; this._start(); }
   }
   disconnectedCallback() { clearInterval(this._takt); if (this._ro) this._ro.disconnect(); }
-  /* Netzgrafik in den Platzhalter setzen. Der Graf bleibt zwischen zwei Zeichnungen bestehen (Zoom und Lage bleiben);
-     neu angeordnet wird nur, wenn sich Knoten, Verbindungen oder die Richtung ändern. */
+  /* Netzbild in den Platzhalter legen. Graphviz rechnet nur neu, wenn sich Knoten, Verbindungen oder die Richtung ändern;
+     sonst wird das letzte Bild wieder eingesetzt, Zoom und Lage bleiben. */
   async _netzBau() {
     const platz = this.$('#cy-platz');
     if (!platz || typeof document === 'undefined' || !document.createElement) return;
-    let cytoscape;
-    try { cytoscape = await ladeCy(); } catch (err) { platz.innerHTML = leer('Die Netzgrafik ließ sich nicht laden: ' + ((err && err.message) || err)); return; }
-    if (!platz.isConnected) return;
-    /* Der Platzhalter wird zum Rahmen des Grafen; nach jedem Neuzeichnen wird der Graf in den neuen Rahmen gehängt. */
-    platz.innerHTML = '';
-    this._cyDiv = platz;
-    const U = this.U, N = nzZust(U), g = netzElemente(this.D, U), sig = N.richtung + '|' + g.els.map((e) => e.data.id).join('|');
-    const F = cyFarben(this), fs = JSON.stringify(F);
-    let cy = this._cy;
-    if (!cy) {
-      cy = this._cy = cytoscape({ container: this._cyDiv, style: cyStil(F), minZoom: 0.08, maxZoom: 3, boxSelectionEnabled: false, autounselectify: true });
-      this._cyF = fs;
-      cy.on('tap', 'node', (ev) => this._netzTipp(ev.target.data()));
-      cy.on('tap', 'edge', (ev) => { const d = ev.target.data(); if (d.hid && !this.U.vorschau) this._aktion({ a: 'wahl', typ: 'kante', id: d.hid }); });
-      cy.on('tap', (ev) => { if (ev.target === cy && this.U.wahl) this._aktion({ a: 'schliessen' }); });
-      cy.on('mouseover', 'node, edge', (ev) => { this._cyDiv.style.cursor = 'pointer'; const i = this.$('#nz-info'), t = ev.target.data('info'); if (i && t) i.textContent = t; });
-      cy.on('mouseout', 'node, edge', () => { this._cyDiv.style.cursor = ''; });
-    } else {
-      if (cy.container() !== platz) { cy.unmount(); cy.mount(platz); }
-      cy.resize();
-      if (this._cyF !== fs) { this._cyF = fs; cy.style(cyStil(F)); }
+    const nr = (this._gvNr = (this._gvNr || 0) + 1), U = this.U, N = nzZust(U), g = netzElemente(this.D, U);
+    const sig = N.richtung + '|' + g.els.map((e) => e.data.id).join('|'), neu = sig !== this._gvSig;
+    if (neu) {
+      let gv;
+      try { gv = await ladeGv(); } catch (err) { platz.innerHTML = leer('Die Netzgrafik ließ sich nicht laden: ' + ((err && err.message) || err)); return; }
+      if (nr !== this._gvNr) return;
+      try { this._gvText = gv.dot(netzDot(g.els, N.richtung), 'svg'); } catch (err) { platz.innerHTML = leer('Graphviz konnte das Netz nicht legen: ' + ((err && err.message) || err)); return; }
+      this._gvSig = sig;
     }
-    if (sig !== this._cySig) {
-      this._cySig = sig;
-      cy.batch(() => { cy.elements().remove(); cy.add(g.els); });
-      cy.layout({ name: 'dagre', rankDir: N.richtung, nodeSep: 14, rankSep: 70, edgeSep: 8, ranker: 'network-simplex', fit: true, padding: 24, animate: false, edgeWeight: (e) => (e.hasClass('bk') || e.hasClass('sk') ? 12 : 1) }).run();
-    } else cy.batch(() => g.els.forEach((e) => { const x = cy.getElementById(e.data.id); x.data(e.data); x.classes(e.classes); }));
+    if (nr !== this._gvNr || !platz.isConnected) return;
+    this._gvEls = g.els;
+    platz.innerHTML = this._gvText.slice(this._gvText.indexOf('<svg'));
+    platz.classList.add('gv');
+    const svg = platz.querySelector('svg'), vb = svg.viewBox.baseVal;
+    svg.setAttribute('width', vb.width); svg.setAttribute('height', vb.height);
+    this._cyDiv = platz; this._gvSvg = svg;
+    /* Je Element: Kennung → Daten; Graphviz' eigene Titel durch lesbare Hinweise ersetzen. */
+    this._gvG = {};
+    platz.querySelectorAll('g.node, g.edge').forEach((el) => {
+      const e = g.els[+el.id.slice(1)];
+      if (!e) return;
+      this._gvG[e.data.id] = el; el._hb = e.data;
+      const t = el.querySelector('title'); if (t) t.textContent = e.data.info || '';
+    });
+    this._gvNachbarn = {};
+    g.els.forEach((e) => { if (e.group === 'edges') [e.data.source, e.data.target].forEach((n) => (this._gvNachbarn[n] = this._gvNachbarn[n] || []).push(e.data)); });
+    this._gvEreignisse(platz);
     this._netzMarke();
-    /* Den gewählten Knoten mit seinen Nachbarn in den freien Teil neben dem Einstellungsblatt holen,
+    if (neu || !this._gv) { this._gv = { x: 0, y: 0, s: 1 }; this._gvZeige(null, 0, false); } else this._gvSetze(false);
+    /* Den gewählten Knoten mit seinen Nachbarn (am Handy nur ihn) in den freien Teil neben dem Einstellungsblatt holen,
        wenn er dort nicht schon ganz zu sehen ist. */
-    const w = U.wahl, key = w ? w.typ + ':' + w.id : '';
-    if (key && key !== this._cyWahl) {
-      const an = cy.$('.an').length ? cy.$('.an') : cy.$('.sel'), ed = this.$('#editor'), rand = ed && !this._narrow ? ed.offsetWidth + 32 : 0;
-      if (an.nonempty()) {
-        const W = Math.max(200, cy.width() - rand), H = cy.height(), r = an.renderedBoundingBox(), P = 30;
-        if (r.x1 < 0 || r.y1 < 0 || r.x2 > W || r.y2 > H) {
-          const bb = an.boundingBox(), z = Math.max(cy.minZoom(), Math.min(1.2, (W - 2 * P) / bb.w, (H - 2 * P) / bb.h));
-          cy.animate({ zoom: z, pan: { x: W / 2 - z * (bb.x1 + bb.w / 2), y: H / 2 - z * (bb.y1 + bb.h / 2) } }, { duration: 300 });
-        }
-      }
+    const w = U.vorschau ? null : U.wahl, key = w ? w.typ + ':' + w.id : '';
+    if (key && key !== this._gvWahl) {
+      const ed = this.$('#editor'), breit = ed && !this._narrow ? ed.offsetWidth + 32 : 0, rand = platz.clientWidth - breit >= 420 ? breit : 0, an = platz.querySelectorAll(platz.clientWidth < 600 ? 'g.node.sel, g.edge.sel' : 'g.node.an, g.node.sel, g.edge.sel');
+      /* Am Handy liegt das Blatt unten über dem Bild: nur der Teil darüber zählt. */
+      const pr = platz.getBoundingClientRect(), er = ed && this._narrow ? ed.getBoundingClientRect() : null, unten = er && er.top > pr.top + 120 && er.top < pr.bottom ? pr.bottom - er.top : 0;
+      const box = this._gvBox(an), v = this._gv, W = platz.clientWidth - rand, H = platz.clientHeight - unten;
+      const passt = Math.min(1.3, (W - 48) / (box ? box.w : 1), (H - 48) / (box ? box.h : 1));
+      if (box && (passt > v.s * 1.4 || v.x + box.x * v.s < 0 || v.y + box.y * v.s < 0 || v.x + (box.x + box.w) * v.s > W || v.y + (box.y + box.h) * v.s > H)) this._gvZeige(box, rand, true, unten);
     }
-    this._cyWahl = key;
+    this._gvWahl = key;
+  }
+  /* Rahmen (in Bildpunkten des ungezoomten Bildes) um einige Elemente. */
+  _gvBox(liste) {
+    const svg = this._gvSvg;
+    if (!svg || !liste || !liste.length) return null;
+    const o = svg.getBoundingClientRect(), s = this._gv.s;
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    liste.forEach((el) => { const r = el.getBoundingClientRect(); x1 = Math.min(x1, r.left); y1 = Math.min(y1, r.top); x2 = Math.max(x2, r.right); y2 = Math.max(y2, r.bottom); });
+    return { x: (x1 - o.left) / s, y: (y1 - o.top) / s, w: Math.max(1, (x2 - x1) / s), h: Math.max(1, (y2 - y1) / s) };
+  }
+  _gvSetze(animiert) {
+    const v = this._gv, svg = this._gvSvg;
+    if (!svg || !v) return;
+    svg.style.transition = animiert ? 'transform .3s ease' : '';
+    svg.style.transform = `translate(${v.x}px,${v.y}px) scale(${v.s})`;
+    this._cyDiv.classList.toggle('fern', v.s < 0.75);
+  }
+  /* Ganz zeigen (box = null) oder einen Ausschnitt, rechts optional Platz für das Einstellungsblatt lassen. */
+  _gvZeige(box, rand, animiert, unten) {
+    const R = this._cyDiv, svg = this._gvSvg;
+    if (!R || !svg) return;
+    const b = box || { x: 0, y: 0, w: svg.viewBox.baseVal.width, h: svg.viewBox.baseVal.height }, W = Math.max(120, R.clientWidth - (rand || 0)), H = Math.max(120, R.clientHeight - (unten || 0)), P = 24;
+    const s = Math.max(0.05, Math.min(box ? 1.3 : 1, (W - 2 * P) / b.w, (H - 2 * P) / b.h));
+    this._gv = { s, x: W / 2 - s * (b.x + b.w / 2), y: H / 2 - s * (b.y + b.h / 2) };
+    this._gvSetze(animiert);
+  }
+  _gvZoom(f, px, py) {
+    const v = this._gv;
+    if (!v) return;
+    const s = Math.min(3, Math.max(0.05, v.s * f));
+    v.x = px - ((px - v.x) * s) / v.s; v.y = py - ((py - v.y) * s) / v.s; v.s = s;
+    this._gvSetze(false);
+  }
+  /* Ziehen verschiebt, Mausrad und zwei Finger zoomen, ein Tipp ohne Bewegung wählt. */
+  _gvEreignisse(R) {
+    const zeiger = new Map();
+    let start = null, bewegt = false, abstand = 0;
+    const lage = (ev) => { const r = R.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; };
+    R.addEventListener('wheel', (ev) => { ev.preventDefault(); const p = lage(ev); this._gvZoom(Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0015)), p.x, p.y); }, { passive: false });
+    R.addEventListener('pointerdown', (ev) => {
+      zeiger.set(ev.pointerId, lage(ev));
+      if (zeiger.size === 1) { start = { p: lage(ev), x: this._gv.x, y: this._gv.y, ziel: ev.target }; bewegt = false; }
+      if (zeiger.size === 2) { const [a, b] = [...zeiger.values()]; abstand = Math.hypot(a.x - b.x, a.y - b.y); bewegt = true; }
+    });
+    R.addEventListener('pointermove', (ev) => {
+      if (!zeiger.has(ev.pointerId)) return;
+      const p = lage(ev); zeiger.set(ev.pointerId, p);
+      if (zeiger.size === 2) { const [a, b] = [...zeiger.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (abstand) this._gvZoom(d / abstand, (a.x + b.x) / 2, (a.y + b.y) / 2); abstand = d; return; }
+      if (!start) return;
+      if (!bewegt && Math.hypot(p.x - start.p.x, p.y - start.p.y) > 5) { bewegt = true; R.classList.add('zieht'); try { R.setPointerCapture(ev.pointerId); } catch (err) { /* egal */ } }
+      if (bewegt) { this._gv.x = start.x + p.x - start.p.x; this._gv.y = start.y + p.y - start.p.y; this._gvSetze(false); }
+    });
+    const ende = (ev) => {
+      if (!zeiger.has(ev.pointerId)) return;
+      zeiger.delete(ev.pointerId); R.classList.remove('zieht');
+      if (zeiger.size) return;
+      const z = start && start.ziel; start = null;
+      if (bewegt || ev.type === 'pointercancel') return;
+      const el = z && z.closest && z.closest('g.node, g.edge');
+      if (!el || !el._hb) { if (this.U.wahl) this._aktion({ a: 'schliessen' }); return; }
+      if (el.classList.contains('edge')) { if (el._hb.hid && !this.U.vorschau) this._aktion({ a: 'wahl', typ: 'kante', id: el._hb.hid }); return; }
+      this._netzTipp(el._hb);
+    };
+    R.addEventListener('pointerup', ende); R.addEventListener('pointercancel', ende);
+    R.addEventListener('mouseover', (ev) => { const el = ev.target.closest && ev.target.closest('g.node, g.edge'), i = this.$('#nz-info'); if (el && el._hb && el._hb.info && i) i.textContent = el._hb.info; });
   }
   _netzTipp(d) {
     const N = nzZust(this.U);
@@ -902,34 +964,35 @@ class HomeBrainPanel extends Basis {
     if (d.typ === 'sensor') { this._aktion(d.hid ? { a: 'wahl', typ: 'kante', id: d.hid } : { a: 'wahl', typ: 'quelle', id: d.e }); return; }
     this._aktion({ a: 'wahl', typ: d.typ, id: d.wid });
   }
-  /* Auswahl und Suchtreffer hervorheben, ohne neu anzuordnen. */
+  /* Auswahl und Suchtreffer hervorheben, ohne neu zu legen. */
   _netzMarke() {
-    const cy = this._cy, U = this.U, N = nzZust(U);
-    if (!cy) return;
-    const w = U.vorschau ? null : U.wahl, s = String(N.suche || '').trim().toLowerCase();
-    cy.batch(() => {
-      cy.elements().removeClass('blass an sel treffer');
-      let an = null;
-      if (w && w.typ === 'kante') {
-        const ed = cy.edges().filter((e) => e.data('hid') === w.id), bd = cy.nodes().filter((n) => String(n.data('hids') || '').includes(' ' + w.id + ' '));
-        ed.addClass('sel'); bd.addClass('sel'); an = ed.union(ed.connectedNodes()).union(bd.closedNeighborhood());
-      } else if (w) {
-        const n = cy.getElementById(w.typ === 'quelle' ? 's:' + w.id : (w.typ === 'merkmal' ? 'm:' : 'k:') + w.id);
-        if (n.nonempty()) { n.addClass('sel'); an = n.closedNeighborhood(); }
-      }
-      if (an && an.nonempty()) { cy.elements().difference(an).addClass('blass'); an.addClass('an'); }
-      if (s.length >= 2) cy.nodes().filter((n) => String(n.data('such') || '').toLowerCase().includes(s)).addClass('treffer');
-    });
+    const G = this._gvG, U = this.U, N = nzZust(U);
+    if (!G) return;
+    const w = U.vorschau ? null : U.wahl, s = String(N.suche || '').trim().toLowerCase(), alle = Object.values(G);
+    alle.forEach((el) => el.classList.remove('blass', 'an', 'sel', 'treffer'));
+    const an = new Set(), sel = new Set();
+    const umKnoten = (id) => { an.add(id); (this._gvNachbarn[id] || []).forEach((k) => { an.add(k.id); an.add(k.source); an.add(k.target); }); };
+    if (w && w.typ === 'kante') {
+      (this._gvEls || []).forEach((e) => {
+        if (e.group === 'edges' && e.data.hid === w.id) { sel.add(e.data.id); an.add(e.data.id); an.add(e.data.source); an.add(e.data.target); }
+        if (e.data.typ === 'buendel' && String(e.data.hids || '').includes(' ' + w.id + ' ')) { sel.add(e.data.id); umKnoten(e.data.id); }
+      });
+    } else if (w) {
+      const id = w.typ === 'quelle' ? 's:' + w.id : (w.typ === 'merkmal' ? 'm:' : 'k:') + w.id;
+      if (G[id]) { sel.add(id); umKnoten(id); }
+    }
+    if (an.size) alle.forEach((el) => el.classList.add(an.has(el._hb.id) ? 'an' : 'blass'));
+    sel.forEach((id) => G[id] && G[id].classList.add('sel'));
+    if (s.length >= 2) alle.forEach((el) => { if (el.classList.contains('node') && String(el._hb.such || '').toLowerCase().includes(s)) el.classList.add('treffer'); });
   }
   /* Eingabetaste in der Suche: zu den Treffern fahren; ist es genau ein Knoten, ihn gleich wählen. */
   _netzSuchen() {
-    const cy = this._cy;
-    if (!cy) return;
-    const t = cy.nodes('.treffer');
-    if (t.empty()) { this.melde('Nichts gefunden.'); return; }
-    cy.animate({ fit: { eles: t, padding: 80 } }, { duration: 300, complete: () => { if (cy.zoom() > 1.3) cy.zoom({ level: 1.3, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } }); } });
-    const kn = t.filter((n) => ['knoten', 'merkmal'].includes(n.data('typ')));
-    if (t.length === 1 && kn.length === 1 && !this.U.vorschau) this._netzTipp(kn[0].data());
+    const R = this._cyDiv;
+    if (!R || !this._gvSvg) return;
+    const t = [...R.querySelectorAll('g.node.treffer')];
+    if (!t.length) { this.melde('Nichts gefunden.'); return; }
+    this._gvZeige(this._gvBox(t), 0, true);
+    if (t.length === 1 && ['knoten', 'merkmal'].includes(t[0]._hb.typ) && !this.U.vorschau) this._netzTipp(t[0]._hb);
   }
   _breite() { const i = this.$('#inhalt'); return i ? i.clientWidth : 0; }
   $(s) { return this.shadowRoot.querySelector(s); }
@@ -1019,8 +1082,8 @@ class HomeBrainPanel extends Basis {
       case 'nz-sensoren': { const N = nzZust(U); if (N.einzeln || N.auf.length) { N.einzeln = false; N.auf = []; } else N.einzeln = true; break; }
       case 'nz-fokus': { const N = nzZust(U); N.fokus = !N.fokus; break; }
       case 'nz-richtung': { const N = nzZust(U); N.richtung = N.richtung === 'LR' ? 'TB' : 'LR'; break; }
-      case 'nz-zoom': if (this._cy) { const cy = this._cy; cy.zoom({ level: cy.zoom() * parseFloat(d.id), renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } }); } return;
-      case 'nz-fit': if (this._cy) this._cy.fit(undefined, 24); return;
+      case 'nz-zoom': if (this._cyDiv && this._gv) this._gvZoom(parseFloat(d.id), this._cyDiv.clientWidth / 2, this._cyDiv.clientHeight / 2); return;
+      case 'nz-fit': this._gvZeige(null, 0, true); return;
       case 'verknuepfen': { const sel = this.$('#verkn'), q = sel && sel.value; if (!q) { this.melde('Bitte zuerst einen Knoten wählen.'); return; } return this._mit('speichern', async () => { const e = verknEintrag(modell(D.netz), d.id, q); await this.ws({ type: 'homebrain/hinzufuegen', art: 'hinweis', eintrag: e, grund: 'Panel: Knoten verknüpft' }); await this._gespeichert('Verknüpft. Das Gewicht lässt sich jetzt einstellen.'); waehle(D, U, 'kante', e.id); }); }
       case 'kante-weg': { if (!d.ja) { U.weg = d.id || null; break; } return this._mit('speichern', async () => { await this.ws({ type: 'homebrain/entfernen', art: 'hinweis', eintrag_id: d.id, grund: 'Panel: Kante entfernt' }); U.wahl = null; U.entwurf = null; U.weg = null; await this._gespeichert('Kante entfernt. Rücknahme unter „Verlauf“.'); }); }
       case 'pruefen': return this._mit('pruefen', async () => { const x = entwurfAenderung(D, U); if (!x) return; try { const r = await this.ws({ type: 'homebrain/nachrechnen', tage: 7, regelwerk: x.regelwerk }); U.entwurf.vergleich = r.vergleich || {}; U.entwurf.fehler = null; } catch (err) { U.entwurf.fehler = 'Nachrechnen ging nicht: ' + ((err && err.message) || err); } });
@@ -1072,4 +1135,4 @@ class HomeBrainPanel extends Basis {
   }
 }
 if (typeof customElements !== 'undefined' && !customElements.get('homebrain-panel')) customElements.define('homebrain-panel', HomeBrainPanel);
-if (typeof globalThis !== 'undefined' && globalThis.__HOMEBRAIN_TEST__) globalThis.__HOMEBRAIN_TEST__ = { kiNachricht, kiBasis, kiText, ANSICHT, neuerZustand, waehle, entwurfAenderung, kandidatEintrag, modell, kanten, netzGraf, netzElemente, verknEintrag, nwKode, nwText, HomeBrainPanel };
+if (typeof globalThis !== 'undefined' && globalThis.__HOMEBRAIN_TEST__) globalThis.__HOMEBRAIN_TEST__ = { kiNachricht, kiBasis, kiText, ANSICHT, neuerZustand, waehle, entwurfAenderung, kandidatEintrag, modell, kanten, netzGraf, netzElemente, netzDot, verknEintrag, nwKode, nwText, HomeBrainPanel };
