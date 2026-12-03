@@ -17,6 +17,7 @@ from .const import (
     MAX_FRAGEN,
     MAX_GEWOHNHEITEN,
     MAX_HINWEISE,
+    MAX_LOSLASSEN,
     MAX_MERKMALE,
     MAX_NUR_WENN,
     MAX_ORTSFRAGEN,
@@ -36,6 +37,7 @@ from .const import (
     PUNKTE_MIN,
     SEIT_MINDESTENS_MAX_S,
     TAGTYPEN,
+    VERFALL_MAX_S,
     VERWEIS_MERKMAL,
     VERWEIS_SCHLUSS,
 )
@@ -509,6 +511,34 @@ class Beobachtung:
 
 
 @dataclass
+class Loslassen:
+    """Ein Auslöser, der die Erinnerung eines Zustandsknotens loslässt.
+
+    Wird die Bedingung wahr (Wechsel von nicht wahr zu wahr), vergisst der Knoten,
+    was er wusste: ohne `nach` steht er danach auf „weiß nicht“ (alle Werte gleich),
+    mit `nach` auf diesem Wert. Danach rechnen Beobachtungen wie gewohnt weiter.
+    """
+
+    id: str
+    name: str
+    quelle: str
+    bedingung: Bedingung
+    nach: str = ""  # leer = weiß nicht
+    aktiv: bool = True
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Loslassen:
+        return cls(
+            id=str(data["id"]),
+            name=str(data.get("name") or data["id"]),
+            quelle=str(data["quelle"]),
+            bedingung=_bedingung(data),
+            nach=str(data.get("nach") or ""),
+            aktiv=bool(data.get("aktiv", True)),
+        )
+
+
+@dataclass
 class Ursache:
     """Verborgene Ja/Nein-Ursache eines Zustandsknotens, z. B. „Halsband am Hund“."""
 
@@ -535,6 +565,8 @@ class Zustand:
     `verweildauer_s`, wechselt nur auf erlaubten `wege` (fehlt ein Wert, sind alle
     Ziele erlaubt), `tore` öffnen oder sperren einzelne Wege, `beobachtungen`
     sind die gewichteten Kanten. Anhaltende Beobachtungen zählen einmal je `takt_s`.
+    `loslassen` sind Auslöser, die die Erinnerung löschen; mit `verfall_s` > 0
+    verblasst sie zudem mit der Zeit zu „weiß nicht“ (Halbwertszeit etwa 0,7 × verfall_s).
     """
 
     id: str
@@ -546,6 +578,8 @@ class Zustand:
     tore: list[Tor] = field(default_factory=list)
     beobachtungen: list[Beobachtung] = field(default_factory=list)
     ursachen: list[Ursache] = field(default_factory=list)
+    loslassen: list[Loslassen] = field(default_factory=list)
+    verfall_s: float = 0.0  # 0 = kein Verblassen
     takt_s: float = 60.0
     min_wahrscheinlichkeit: float = 0.4
     wechsel_abstand: float = 0.15
@@ -564,6 +598,8 @@ class Zustand:
             tore=[Tor.from_dict(t) for t in data.get("tore", [])],
             beobachtungen=[Beobachtung.from_dict(b) for b in data.get("beobachtungen", [])],
             ursachen=[Ursache.from_dict(u) for u in data.get("ursachen", [])],
+            loslassen=[Loslassen.from_dict(x) for x in data.get("loslassen", [])],
+            verfall_s=float(data.get("verfall_s", 0.0)),
             takt_s=float(data.get("takt_s", 60.0)),
             min_wahrscheinlichkeit=float(data.get("min_wahrscheinlichkeit", 0.4)),
             wechsel_abstand=float(data.get("wechsel_abstand", 0.15)),
@@ -652,6 +688,8 @@ class Regelwerk:
                 k.append((("zustand", z.id), f"Zustand {z.id!r} (Tor)", t.quelle, t.bedingung))
             for bo in z.beobachtungen:
                 k.append((("zustand", z.id), f"Beobachtung {bo.id!r}", bo.quelle, bo.bedingung))
+            for lo in z.loslassen:
+                k.append((("zustand", z.id), f"Loslassen {lo.id!r}", lo.quelle, lo.bedingung))
         return k
 
     def _ziel(self, quelle: str) -> tuple[str, str] | None:
@@ -964,6 +1002,18 @@ class Regelwerk:
                 if bo.ursache and bo.ursache not in uids:
                     fehler.append(f"{wob}: Ursache {bo.ursache!r} gibt es nicht")
                 fehler.extend(_pruefe_bedingt(wob, Bedingt(bo.name, bo.quelle, bo.bedingung)))
+            if len(z.loslassen) > MAX_LOSLASSEN:
+                fehler.append(f"{wo}: höchstens {MAX_LOSLASSEN} Auslöser zum Loslassen")
+            for lo in z.loslassen:
+                wol = f"{wo}, Loslassen {lo.id!r}"
+                if not _ID.match(lo.id) or lo.id in bids:
+                    fehler.append(f"{wol}: Kennung ungültig oder doppelt")
+                bids.add(lo.id)
+                if lo.nach and lo.nach not in z.werte:
+                    fehler.append(f"{wol}: Wert {lo.nach!r} gibt es nicht")
+                fehler.extend(_pruefe_bedingt(wol, Bedingt(lo.name, lo.quelle, lo.bedingung)))
+            if z.verfall_s and not 60 <= z.verfall_s <= VERFALL_MAX_S:
+                fehler.append(f"{wo}: verfall_s ist 0 (aus) oder 60-{VERFALL_MAX_S}")
         return fehler
 
     def _validate_anker_gewohnheiten(self, raeume: set[str]) -> list[str]:
@@ -1095,6 +1145,7 @@ class Regelwerk:
         for z in self.zustaende:
             if z.aktiv:
                 q |= {t.quelle for t in z.tore} | {b.quelle for b in z.beobachtungen if b.aktiv}
+                q |= {x.quelle for x in z.loslassen if x.aktiv}
         q |= {a.quelle for a in self.anker if a.aktiv}
         return {x for x in q if verweis(x)[0] == "entitaet"}
 

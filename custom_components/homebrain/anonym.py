@@ -39,7 +39,7 @@ HARMLOS: frozenset[str] = frozenset(
 # Namen von Feldern und Kennzahlen (Schlüssel in Wörterbüchern), die bleiben dürfen
 _KLASSEN = (
     rw.Regelwerk, rw.Frage, rw.Hinweis, rw.Bedingung, rw.Raum, rw.Bedingt, rw.Ortsfrage, rw.OrtHinweis,
-    rw.Merkmal, rw.Anker, rw.Gewohnheit, rw.Tor, rw.Beobachtung, rw.Ursache, rw.Zustand,
+    rw.Merkmal, rw.Anker, rw.Gewohnheit, rw.Tor, rw.Beobachtung, rw.Ursache, rw.Zustand, rw.Loslassen,
 )  # fmt: skip
 FELDNAMEN: frozenset[str] = frozenset(
     {f.name for k in _KLASSEN for f in fields(k)}
@@ -184,7 +184,7 @@ def merke_regelwerk(s: Schluessel, daten: dict[str, Any]) -> None:
                 s.gib(str(w), "w")
         for u in z.get("ursachen", []):
             s.gib(str(u["id"]), "u")
-        for b in z.get("beobachtungen", []):
+        for b in [*z.get("beobachtungen", []), *z.get("loslassen", [])]:
             s.gib(str(b["id"]), "b")
 
 

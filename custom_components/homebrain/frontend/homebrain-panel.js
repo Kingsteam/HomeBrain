@@ -67,6 +67,7 @@ function kanten(M) {
   M.L('zustaende').forEach((z) => {
     (z.tore || []).forEach((t) => neu(t.quelle, 'k:' + z.id, 'tor', 'Tor'));
     (z.beobachtungen || []).forEach((b) => neu(b.quelle, 'k:' + z.id, 'beobachtung', `${Math.round(b.trifft * 100)} / ${Math.round(b.sonst * 100)} %`, { bid: b.id, aus: b.aktiv === false }));
+    (z.loslassen || []).forEach((x) => neu(x.quelle, 'k:' + z.id, 'loslassen', x.nach ? 'lässt los: ' + wertText(M, x.nach) : 'lässt los', { aus: x.aktiv === false, p: -1 }));
   });
   M.L('anker').forEach((a) => neu(a.quelle, 'k:' + a.knoten, 'anker', 'sicher'));
   return k;
@@ -280,7 +281,7 @@ function vNetz(D, U) {
   const sensoren = liste.reduce((s, o) => s + o.punkte.length, 0);
   const freiKopf = frei.length ? `<span class="spalte-kopf" style="left:8px;top:${freiOben - 22}px">${netz.length ? 'Stehen noch für sich (mit keinem anderen Knoten verknüpft)' : 'Noch ist kein Knoten mit einem anderen verknüpft'}</span>` : '';
   return `<div class="netz-layout"><section class="karte"><header><h2>Schlussnetz</h2><small>${liste.length} Knoten, ${li.length} Verbindungen, ${sensoren} Sensoren</small></header>
-    <div class="karte-in"><details class="hilfe" id="netz-hilfe"><summary>So wird gerechnet</summary><p class="klein">Einen Kasten, einen Sensorpunkt oder ein Schild anklicken: Rechts erscheinen die Einstellungen. Jede Kante gibt Punkte von −10 bis +10: einen Wert, wenn die Quelle zutrifft, und einen, wenn sie nicht zutrifft. „Weiß nicht“ gibt nie Punkte. Die Summe wird zur Wahrscheinlichkeit: 0 Punkte sind 50 %, +3 sind 95 %, −3 sind 5 %.</p></details><div class="legende"><span>Linie: Ein Knoten baut auf einem anderen auf (blau stützt, orange spricht dagegen). Schild anklicken: Gewicht ändern. Bei Knoten mit vielen Eingängen erscheinen die Schilder, wenn du den Knoten anklickst</span><span><i class="lg-nw"></i>gestrichelt: zählt nur, wenn der Knoten davor zutrifft</span><span><b class="sp sp-pos"></b>Sensor spricht gerade dafür</span><span><b class="sp sp-neg"></b>dagegen</span><span><b class="sp sp-null"></b>gibt gerade nichts</span><span><b class="sp sp-ruht"></b>ruht</span><span><b class="sp sp-unb"></b>weiß nicht</span></div>
+    <div class="karte-in"><details class="hilfe" id="netz-hilfe"><summary>So wird gerechnet</summary><p class="klein">Einen Kasten, einen Sensorpunkt oder ein Schild anklicken: Rechts erscheinen die Einstellungen. Jede Kante gibt Punkte von −10 bis +10: einen Wert, wenn die Quelle zutrifft, und einen, wenn sie nicht zutrifft. „Weiß nicht“ gibt nie Punkte. Die Summe wird zur Wahrscheinlichkeit: 0 Punkte sind 50 %, +3 sind 95 %, −3 sind 5 %.</p></details><div class="legende"><span>Linie: Ein Knoten baut auf einem anderen auf (blau stützt, orange spricht dagegen). Schild anklicken: Gewicht ändern. Bei Knoten mit vielen Eingängen erscheinen die Schilder, wenn du den Knoten anklickst</span><span><i class="lg-nw"></i>gestrichelt: zählt nur, wenn der Knoten davor zutrifft</span><span><i class="lg-los"></i>orange gepunktet: lässt eine Erinnerung los</span><span><b class="sp sp-pos"></b>Sensor spricht gerade dafür</span><span><b class="sp sp-neg"></b>dagegen</span><span><b class="sp sp-null"></b>gibt gerade nichts</span><span><b class="sp sp-ruht"></b>ruht</span><span><b class="sp sp-unb"></b>weiß nicht</span></div>
     <div class="rollen" id="netz-rahmen"><div class="netz${w ? ' hat-wahl' : ''}" style="width:${r1(BR)}px;height:${r1(HO)}px">
       <svg class="netz-svg" width="${r1(BR)}" height="${r1(HO)}" role="group" aria-label="Verbindungen des Schlussnetzes">${pfade}${pillen}</svg>
       ${freiKopf}${knoten}
@@ -361,6 +362,7 @@ function vEditor(D, U, M, K) {
     return `${kopf}<div class="feld"><span class="fl">Werte</span><div class="chips">${(n.werte || []).map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div></div>
       ${wege ? `<div class="feld"><span class="fl">Erlaubte Wege</span><div class="chips">${wege}</div></div>` : ''}
       ${(n.tore || []).length ? `<div class="feld"><span class="fl">Tore (Weg nur offen, wenn die Quelle zutrifft)</span><div class="chips">${n.tore.map((t) => `<span class="chip">${esc(t.von)} → ${esc(t.nach)}: ${esc(qn(t.quelle))}</span>`).join('')}</div></div>` : ''}
+      ${(n.loslassen || []).length || n.verfall_s ? `<div class="feld"><span class="fl">Loslassen (die Erinnerung wird gelöscht)</span><div class="chips">${(n.loslassen || []).map((x) => `<span class="chip los">${esc(x.name || qn(x.quelle))}: danach ${esc(x.nach ? wertText(M, x.nach) : 'weiß nicht')}</span>`).join('')}${n.verfall_s ? `<span class="chip los">verblasst ohne Bestätigung in etwa ${esc(dauer(n.verfall_s))}</span>` : ''}</div></div>` : ''}
       ${(n.ursachen || []).length ? `<div class="feld"><span class="fl">Verborgene Ursachen</span><div class="chips">${n.ursachen.map((u) => `<span class="chip">${esc(u.name || u.id)}</span>`).join('')}</div></div>` : ''}
       <h4>Beobachtungen</h4><p class="klein">„Trifft“: wie oft die Quelle anschlägt, wenn der Wert stimmt. „Sonst“: wie oft sie anschlägt, wenn ein anderer Wert stimmt.</p>
       ${E.f.beobachtungen.map((b, i) => `<div class="beob"><b>${esc(b.quelle ? qn(b.quelle) : b.name || b.id)}</b><small>spricht für ${esc(b.wert)}${b.ursache ? ', nur wenn „' + esc(b.ursache) + '“ zutrifft' : ''}</small>
@@ -719,7 +721,8 @@ tr:last-child td{border-bottom:0}td.r,th.r{text-align:right}
 .sp-pos{background:var(--hb-akzent);border-color:var(--hb-akzent)}.sp-neg{background:var(--hb-gegen);border-color:var(--hb-gegen)}
 .sp-ruht{border-style:dashed}.sp-unb{background:var(--hb-warn);border-color:var(--hb-warn);border-radius:2px}.sp-aus{opacity:.35}
 .legende b.sp{width:11px;height:11px;cursor:default}.legende i.lg-nw{width:22px;height:0;border-top:2px dashed var(--hb-text2);border-radius:0}
-.ka.pos{stroke:var(--hb-akzent)}.ka.neg{stroke:var(--hb-gegen)}.ka-nurwenn{stroke-dasharray:6 4}
+.ka.pos{stroke:var(--hb-akzent)}.ka.neg{stroke:var(--hb-gegen)}.ka-nurwenn{stroke-dasharray:6 4}.ka-loslassen{stroke-dasharray:2 3}
+.legende i.lg-los{width:22px;height:0;border-top:2px dotted var(--hb-gegen);border-radius:0}.chip.los{border-color:var(--hb-gegen)}
 .ka.spitze{fill:var(--hb-text2);stroke-width:1!important;stroke-dasharray:none}.ka.spitze.pos{fill:var(--hb-akzent)}.ka.spitze.neg{fill:var(--hb-gegen)}.ka.spitze.an{fill:var(--hb-akzent)}
 .pille-nurwenn rect{stroke-dasharray:4 3}
 .editor{position:fixed;z-index:5;top:16px;right:16px;bottom:16px;width:min(400px,calc(100vw - 32px));overflow:auto;box-shadow:var(--hb-erhaben-hi)}

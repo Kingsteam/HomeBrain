@@ -13,6 +13,7 @@ from typing import Any
 
 from .const import (
     BEDINGUNGEN,
+    MAX_LOSLASSEN,
     MAX_NUR_WENN,
     MAX_URSACHEN,
     MAX_WERTE,
@@ -26,6 +27,7 @@ from .const import (
     PUNKTE_MIN,
     SEIT_MINDESTENS_MAX_S,
     TAGTYPEN,
+    VERFALL_MAX_S,
 )
 
 SCHEMA_ID = "homebrain-regelwerk/4"
@@ -296,6 +298,19 @@ def regelwerk_schema() -> dict[str, Any]:
             "aktiv": {"type": "boolean"},
         },
     }
+    loslassen = {
+        "type": "object",
+        "required": ["id", "quelle"],
+        "additionalProperties": False,
+        "properties": {
+            "id": _KENNUNG,
+            "name": {"type": "string"},
+            "quelle": _ENTITAET,
+            "bedingung": _bedingung(),
+            "nach": _txt("Wert danach; leer = weiß nicht (die Erinnerung ist gelöscht)", type="string"),
+            "aktiv": {"type": "boolean"},
+        },
+    }
     ursache = {
         "type": "object",
         "required": ["id", "name"],
@@ -326,6 +341,18 @@ def regelwerk_schema() -> dict[str, Any]:
             ),
             "tore": _txt("Quellen, die einen Weg öffnen oder sperren", type="array", items=tor),
             "beobachtungen": {"type": "array", "items": beobachtung},
+            "loslassen": _txt(
+                "Auslöser, die die Erinnerung löschen, sobald ihre Bedingung wahr wird",
+                type="array",
+                items=loslassen,
+                maxItems=MAX_LOSLASSEN,
+            ),
+            "verfall_s": _txt(
+                "ohne Bestätigung verblasst die Erinnerung in etwa dieser Zeit zu „weiß nicht“ (0 = nie)",
+                type="number",
+                minimum=0,
+                maximum=VERFALL_MAX_S,
+            ),
             "ursachen": _txt(
                 "verborgene Ursachen, z. B. „Sender ist am Tier“",
                 type="array",

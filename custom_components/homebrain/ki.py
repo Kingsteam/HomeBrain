@@ -47,7 +47,11 @@ Bausteine (Format siehe Schema):
   Leistung, Signalstärke); als Unschärfe taugt etwa die übliche Schwankung des Sensors.
 - zustaende: Knoten mit mehreren Werten, erlaubten wege, tore (Weg nur offen, wenn Bedingung
   zutrifft), beobachtungen (trifft/sonst als Wahrscheinlichkeit), ursachen (verborgene
-  Erklärung, warum ein Sensor täuscht).
+  Erklärung, warum ein Sensor täuscht). Ein Zustandsknoten ist ein Gedächtnis: Er merkt sich einen
+  Wert, bis etwas dagegen spricht. loslassen sind Auslöser, die diese Erinnerung löschen (wird die
+  Bedingung wahr, steht der Knoten auf „weiß nicht“ oder mit „nach“ auf einem Wert); verfall_s lässt
+  sie ohne Bestätigung langsam verblassen. Beobachtungen, die nur etwas sagen, wenn sie anschlagen
+  (Hundeplatz belegt), nicht gegen einen Wert zählen lassen, wenn sie schweigen.
 - anker: sichere Momente. Ein Ereignis, bei dem die Wahrheit eines Knotens feststeht.
 - gewohnheiten: 24 Wahrscheinlichkeiten je Stunde.
 

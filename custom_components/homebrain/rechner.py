@@ -16,6 +16,7 @@ from typing import Any
 from .const import (
     ATTR_NACH,
     ATTR_VON,
+    GLEICHSTAND_ABSTAND,
     ORT_UNBEKANNT,
     ORT_WEG,
     UNBEKANNT,
@@ -211,7 +212,7 @@ class ZustandStand:
         anteile = self.ergebnis.wahrscheinlichkeiten
         return {
             "sicherheit": int(round(anteile.get(a, 0.0) * 20) * 5),
-            "grund": self.filter.grund(a) if a in self.knoten.werte else "Kein Wert liegt deutlich vorn",
+            "grund": self.filter.grund(a) if a in self.knoten.werte else self.filter.grund_unbekannt(),
             "seit": self.zustand.seit.isoformat(),
             "kandidaten": self.ergebnis.kandidaten({}),
             "ursachen": {
@@ -522,14 +523,21 @@ class Netz:
             (t.von, t.nach): self._bedingt(Bedingt(t.name, t.quelle, t.bedingung), jetzt)[0] for t in z.tore
         }
         beobachtungen = {b.id: self.wert(b.quelle, b.bedingung, jetzt)[0] for b in z.beobachtungen}
+        loslassen = {
+            x.id: self._bedingt(Bedingt(x.name, x.quelle, x.bedingung), jetzt)[0]
+            for x in z.loslassen
+            if x.aktiv
+        }
         gewohnheiten = []
         for g in self.regelwerk.gewohnheiten_fuer(z.id):
             if (p := self._gewohnheit(g, jetzt)) is not None:
                 gewohnheiten.append((g.wert, p, g.gewicht))
-        stand.filter.schritt(jetzt, tore, beobachtungen, gewohnheiten)
+        stand.filter.schritt(jetzt, tore, beobachtungen, gewohnheiten, loslassen)
         anteile = stand.filter.anteile()
         ziel = max(anteile, key=anteile.__getitem__)
-        if anteile[ziel] < z.min_wahrscheinlichkeit:
+        # „Weiß nicht“, wenn kein Wert deutlich über dem Gleichstand liegt (bei zwei Werten
+        # reicht sonst schon 50 %, und eine losgelassene Erinnerung bliebe beim alten Wert).
+        if anteile[ziel] < max(z.min_wahrscheinlichkeit, 1.0 / len(z.werte) + GLEICHSTAND_ABSTAND):
             ziel = ORT_UNBEKANNT
         stand.ergebnis = OrtErgebnis(ziel, anteile, {}, True)
         stand.zustand.aktualisiere(

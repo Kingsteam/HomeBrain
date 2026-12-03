@@ -6,6 +6,10 @@ sein?“ (Wege, Tore, Verweildauer), dann „was sagen die Beobachtungen?“.
 
 Eine anhaltende Beobachtung ist kein neuer Beweis in jeder Sekunde: Sie zählt
 voll, wenn sie sich ändert, und sonst einmal je `takt_s`.
+
+Loslassen: Ein Auslöser (Bedingung wird wahr) löscht die Erinnerung; ohne Zielwert
+steht der Knoten dann auf „weiß nicht“. Mit `verfall_s` verblasst sie außerdem
+langsam, wenn nichts sie bestätigt.
 """
 
 from __future__ import annotations
@@ -30,10 +34,29 @@ class ZustandFilter:
     zeit: datetime | None = None
     letzte: dict[str, float | None] = field(default_factory=dict)
     gruende: dict[str, dict[str, float]] = field(default_factory=dict)  # Wert → Beobachtung → Gewicht
+    letzte_los: dict[str, bool | None] = field(default_factory=dict)
+    losgelassen: tuple[str, datetime] | None = None  # (Name des Auslösers, wann)
 
     def __post_init__(self) -> None:
         if not self.p:
             self.zuruecksetzen()
+
+    def _ursachen_anteile(self) -> dict[tuple[bool, ...], float]:
+        aus: dict[tuple[bool, ...], float] = {}
+        for (_w, u), v in self.p.items():
+            aus[u] = aus.get(u, 0.0) + v
+        return aus
+
+    def vergessen(self, behalten: float = 0.0) -> None:
+        """Erinnerung an den Wert loslassen (behalten = Anteil, der bleibt).
+
+        Was über die verborgenen Ursachen bekannt ist, bleibt erhalten.
+        """
+        ursachen = self._ursachen_anteile()
+        gleich = 1.0 / len(self.z.werte)
+        for lage, v in self.p.items():
+            self.p[lage] = behalten * v + (1.0 - behalten) * gleich * ursachen[lage[1]]
+        self._normieren()
 
     def zuruecksetzen(self) -> None:
         z = self.z
@@ -105,11 +128,13 @@ class ZustandFilter:
         tore: dict[tuple[str, str], bool | None],
         beobachtungen: dict[str, float | None],
         gewohnheiten: list[tuple[str, float, float]] | None = None,
+        loslassen: dict[str, bool | None] | None = None,
     ) -> None:
-        """Zeit vergehen lassen und Beobachtungen einrechnen.
+        """Zeit vergehen lassen, Erinnerung loslassen, Beobachtungen einrechnen.
 
         `beobachtungen`: Kennung → wie sicher die Quelle zutrifft (0-1, None = weiß nicht).
         `gewohnheiten`: (Wert, Wahrscheinlichkeit zu dieser Stunde, Gewicht).
+        `loslassen`: Kennung → trifft der Auslöser zu? Gezählt wird nur der Wechsel zu „ja“.
         """
         z = self.z
         dt = 0.0 if self.zeit is None else max(0.0, (jetzt - self.zeit).total_seconds())
@@ -117,6 +142,9 @@ class ZustandFilter:
             teile = min(MAX_TEILSCHRITTE, max(1, math.ceil(dt / z.takt_s)))
             for _ in range(teile):
                 self._weiter(dt / teile, tore)
+            if z.verfall_s > 0:
+                self.vergessen(math.exp(-dt / z.verfall_s))
+        self._loslassen(jetzt, loslassen or {})
         anteil_takt = 1.0 if self.zeit is None else min(dt / z.takt_s, 1.0)
         ids = [u.id for u in z.ursachen]
         self.gruende = {w: {} for w in z.werte}
@@ -149,15 +177,28 @@ class ZustandFilter:
         self._normieren()
         self.zeit = jetzt
 
+    def _loslassen(self, jetzt: datetime, loslassen: dict[str, bool | None]) -> None:
+        for lo in self.z.loslassen:
+            if lo.id not in loslassen:
+                continue
+            jetzt_wahr = loslassen[lo.id]
+            war = self.letzte_los.get(lo.id)
+            self.letzte_los[lo.id] = jetzt_wahr
+            if jetzt_wahr is not True or war is True:
+                continue
+            if lo.nach:
+                self.bestaetige(lo.nach, 0.9)
+            else:
+                self.vergessen()
+            self.losgelassen = (lo.name, jetzt)
+
     def bestaetige(self, wert: str, sicherheit: float = 0.97) -> None:
         """Ein sicherer Moment: der Zustand ist jetzt `wert`."""
         if wert not in self.z.werte:
             return
         # Kein weiterer Hinweis, sondern die Wahrheit: Der Wert bekommt `sicherheit`, der Rest
         # teilt sich den Rest. Was über die Ursachen bekannt ist, bleibt erhalten.
-        ursachen: dict[tuple[bool, ...], float] = {}
-        for (_w, u), v in self.p.items():
-            ursachen[u] = ursachen.get(u, 0.0) + v
+        ursachen = self._ursachen_anteile()
         drin = sum(v for (w, _u), v in self.p.items() if w == wert)
         andere = len(self.z.werte) - 1
         for lage, v in self.p.items():
@@ -176,6 +217,12 @@ class ZustandFilter:
             return
         for lage in self.p:
             self.p[lage] /= summe
+
+    def grund_unbekannt(self) -> str:
+        if self.losgelassen:
+            name, wann = self.losgelassen
+            return f"Losgelassen: {name} ({wann:%H:%M} UTC)"
+        return "Kein Wert liegt deutlich vorn"
 
     def grund(self, wert: str) -> str:
         teile = sorted(self.gruende.get(wert, {}).items(), key=lambda kv: -kv[1])

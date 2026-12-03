@@ -85,6 +85,9 @@ VERWEIS_SCHLUSS: Final = "schluss"
 # Zustandsknoten, sichere Momente, Gewohnheiten (ab 0.6)
 MAX_ZUSTAENDE: Final = 10
 MAX_WERTE: Final = 16  # Werte je Zustandsknoten
+GLEICHSTAND_ABSTAND: Final = 0.1  # so weit muss ein Wert über dem Gleichstand liegen
+MAX_LOSLASSEN: Final = 10  # Auslöser zum Loslassen je Zustandsknoten
+VERFALL_MAX_S: Final = 7 * 86400  # so langsam darf eine Erinnerung höchstens verblassen
 MAX_URSACHEN: Final = 2  # verborgene Ursachen je Zustandsknoten (Rechenaufwand verdoppelt sich je Ursache)
 MAX_ANKER: Final = 100
 MAX_GEWOHNHEITEN: Final = 100
