@@ -2,6 +2,18 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.10.0] - 2026-12-03
+### Neu: Gedächtnis kann loslassen
+- **Auslöser zum Loslassen (`loslassen`) an Zustandsknoten.** Ein Zustandsknoten merkt sich einen Wert, bis etwas dagegen spricht. Jetzt können Ereignisse die Erinnerung auch löschen: Wird die Bedingung eines Auslösers wahr (Wechsel zu „trifft zu“), steht der Knoten danach auf „weiß nicht“ (alle Werte gleich), mit `nach` auf einem bestimmten Wert. Danach rechnen die Beobachtungen wie gewohnt weiter; ein Auslöser, der an bleibt, löscht nicht immer wieder. Was über verborgene Ursachen bekannt ist, bleibt. Höchstens 10 Auslöser je Knoten. Der Grund lautet dann „Losgelassen: <Auslöser>“.
+- **Verblassen (`verfall_s`).** Ohne Bestätigung verblasst die Erinnerung langsam zu „weiß nicht“ (nach `verfall_s` ist noch gut ein Drittel übrig). 0 = nie (Vorgabe), sonst 60 Sekunden bis 7 Tage.
+- **„Weiß nicht“ bei Gleichstand.** Ein Zustandsknoten antwortet „unbekannt“, wenn kein Wert mindestens 10 Prozentpunkte über dem Gleichstand liegt. Bisher reichten bei zwei Werten schon 50 %; eine gelöschte Erinnerung wäre beim alten Wert geblieben.
+- Netz-Ansicht: Auslöser aus anderen Knoten sind orange gepunktete Linien; die Einstellungen eines Zustandsknotens nennen Auslöser und Verblassen. Ein Knoten ohne klaren Wert zeigt „weiß nicht“ (statt „0 % sicher“).
+- Schema, Anleitung für die KI und Umschlüsselung kennen die neuen Felder.
+### Neu: Neue Frage anlegen und mit der KI einbauen
+- **„Neue Frage anlegen“** im Reiter „KI-Dialog“: Name, ein Satz, was sie erkennen soll, und die Art (Ja/Nein-Frage oder Gedächtnis mit eigenen Werten). Die Frage entsteht im Entwurf, noch nicht im Netz.
+- **Dialog nur für diese Frage (`fokus`).** Die KI bekommt den Auftrag, genau diesen Knoten auszubauen: woraus er schließt (zuerst aus bestehenden Knoten), welche bestehenden Knoten ihn nutzen sollen (höchstens drei Kanten) und, wenn möglich, einen sicheren Moment. Kennung und Name bleiben. Wie immer gehen nur Schlüssel und harmlose Wörter hinaus.
+- **Vorher ansehen:** „Nachrechnen“ zeigt für die neue Frage, wie oft sie in den letzten 7 Tagen Ja gesagt und gewechselt hätte. **„Im Netz ansehen“** zeigt den Vorschlag als Vorschau im Reiter „Netz“, bevor er übernommen wird.
+
 ## [0.9.1] - 2026-12-02
 ### Geändert: Netz-Ansicht
 - **Nutzt die ganze Breite.** Der Reiter „Netz“ hat keine feste Höchstbreite mehr. Eine Stufe mit mehr Knoten, als nebeneinander passen, wird auf mehrere Reihen verteilt (unten, was gleich darunter gebraucht wird). Linien, die nur durchlaufen, bekommen schmale Plätze. Ändert sich die Breite (Fenster, Seitenleiste, Drehen), legt sich das Netz neu. Waagrechtes Rollen braucht es nur noch bei sehr schmalen Schirmen.

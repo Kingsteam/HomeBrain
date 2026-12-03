@@ -220,8 +220,7 @@ class ZustandFilter:
 
     def grund_unbekannt(self) -> str:
         if self.losgelassen:
-            name, wann = self.losgelassen
-            return f"Losgelassen: {name} ({wann:%H:%M} UTC)"
+            return f"Losgelassen: {self.losgelassen[0]}"
         return "Kein Wert liegt deutlich vorn"
 
     def grund(self, wert: str) -> str:

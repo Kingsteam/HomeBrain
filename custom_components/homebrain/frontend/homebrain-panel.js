@@ -89,7 +89,7 @@ function vergleichTabelle(M, vgl, nur) {
   const z = (v, f, e) => (v ? `${f(v)}${e || ''}` : '–');
   return `<div class="rollen"><table><thead><tr><th>Knoten</th><th class="r">Treffer jetzt</th><th class="r">Entwurf</th><th class="r">Wechsel/Tag jetzt</th><th class="r">Entwurf</th><th class="r">Anders</th><th>Urteil</th></tr></thead><tbody>${ids.map((k) => {
     const v = vgl[k], a = v.alt, n = v.neu;
-    return `<tr><td>${esc(M.namen[k] || k)}</td><td class="r">${z(a, (x) => `${x.treffer} von ${x.pruefpunkte}`)}</td><td class="r">${z(n, (x) => `${x.treffer} von ${x.pruefpunkte}`)}</td><td class="r">${z(a, (x) => zz(x.wechsel_pro_tag))}</td><td class="r">${z(n, (x) => zz(x.wechsel_pro_tag))}</td><td class="r">${proz(v.anders_anteil)}</td><td>${v.urteil ? urteilMarke(v.urteil) : marke('neutral', a ? 'entfällt' : 'neu')}</td></tr>`;
+    return `<tr><td>${esc(M.namen[k] || k)}</td><td class="r">${z(a, (x) => `${x.treffer} von ${x.pruefpunkte}`)}</td><td class="r">${z(n, (x) => `${x.treffer} von ${x.pruefpunkte}`)}</td><td class="r">${z(a, (x) => zz(x.wechsel_pro_tag))}</td><td class="r">${z(n, (x) => zz(x.wechsel_pro_tag))}</td><td class="r">${proz(v.anders_anteil)}</td><td>${v.urteil ? urteilMarke(v.urteil) : marke('neutral', a ? 'entfällt' : 'neu')}${!a && n && n.zeitanteile ? ` <span class="klein">${esc(Object.entries(n.zeitanteile).map(([w, x]) => wertText(M, w) + ' ' + proz(x)).join(', '))} der Zeit</span>` : ''}</td></tr>`;
   }).join('')}</tbody></table></div>`;
 }
 
@@ -160,7 +160,7 @@ function netzGraf(D, M, K) {
   M.L('merkmale').forEach((m) => { const s = MZ[m.id] || {}; neu({ id: 'm:' + m.id, typ: 'merkmal', kl: 'merkmal', wid: m.id, name: m.name || m.id, st: s.antwort === 'on' ? 'trifft zu' : s.antwort === 'off' ? 'trifft nicht zu' : m.aktiv === false ? 'abgeschaltet' : 'weiß nicht', z: s.antwort === 'on' ? 'ja' : '' }); });
   [...M.L('fragen'), ...M.L('ortsfragen'), ...M.L('zustaende')].forEach((e) => {
     const a = A[e.id], t = antwortText(M, e.id, a), frage = M.art[e.id] === 'frage';
-    neu({ id: 'k:' + e.id, typ: 'knoten', kl: M.art[e.id], wid: e.id, name: e.name || e.id, st: a ? (frage ? `${t.text}, ${a.wahrscheinlichkeit} % für Ja` : `${t.text}, ${t.sicher} % sicher`) : 'abgeschaltet', z: a && (!frage || t.text === 'Ja') ? 'ja' : '' });
+    neu({ id: 'k:' + e.id, typ: 'knoten', kl: M.art[e.id], wid: e.id, name: e.name || e.id, st: a ? (frage ? `${t.text}, ${a.wahrscheinlichkeit} % für Ja` : a.antwort === 'unbekannt' ? 'weiß nicht' + (String(a.grund || '').startsWith('Losgelassen') ? ', losgelassen' : '') : `${t.text}, ${t.sicher} % sicher`) : D.vorschau ? 'neu, noch ohne Antwort' : 'abgeschaltet', z: a && (!frage || t.text === 'Ja') ? 'ja' : '' });
   });
   const li = [];
   K.forEach((k) => {
@@ -190,6 +190,8 @@ function netzGraf(D, M, K) {
   return { kn, liste, li };
 }
 function vNetz(D, U) {
+  const vorschau = U.vorschau ? '<p class="hinweis">Vorschau des Vorschlags aus dem KI-Dialog, noch nicht übernommen. Neue Knoten zeigen noch keine Antwort.</p><div class="knoepfe"><button class="k haupt" data-a="vorschau-ende">Zurück zum Gespräch</button></div>' : '';
+  if (U.vorschau) { D = { ...D, vorschau: true, netz: { ...D.netz, regelwerk: U.vorschau } }; U = { ...U, wahl: null }; }
   const M = modell(D.netz), K = kanten(M), { kn, liste, li } = netzGraf(D, M, K);
   if (!liste.length) return `<section class="karte">${leer('Das Regelwerk ist leer. Unter „KI-Dialog“ lässt sich ein Anfang finden.')}</section>`;
   const B = 232, REIHE = 76, AB = 20, DB = 10, VIELE = 6, JE = Math.floor((B - 18) / 17);
@@ -281,7 +283,7 @@ function vNetz(D, U) {
   const sensoren = liste.reduce((s, o) => s + o.punkte.length, 0);
   const freiKopf = frei.length ? `<span class="spalte-kopf" style="left:8px;top:${freiOben - 22}px">${netz.length ? 'Stehen noch für sich (mit keinem anderen Knoten verknüpft)' : 'Noch ist kein Knoten mit einem anderen verknüpft'}</span>` : '';
   return `<div class="netz-layout"><section class="karte"><header><h2>Schlussnetz</h2><small>${liste.length} Knoten, ${li.length} Verbindungen, ${sensoren} Sensoren</small></header>
-    <div class="karte-in"><details class="hilfe" id="netz-hilfe"><summary>So wird gerechnet</summary><p class="klein">Einen Kasten, einen Sensorpunkt oder ein Schild anklicken: Rechts erscheinen die Einstellungen. Jede Kante gibt Punkte von −10 bis +10: einen Wert, wenn die Quelle zutrifft, und einen, wenn sie nicht zutrifft. „Weiß nicht“ gibt nie Punkte. Die Summe wird zur Wahrscheinlichkeit: 0 Punkte sind 50 %, +3 sind 95 %, −3 sind 5 %.</p></details><div class="legende"><span>Linie: Ein Knoten baut auf einem anderen auf (blau stützt, orange spricht dagegen). Schild anklicken: Gewicht ändern. Bei Knoten mit vielen Eingängen erscheinen die Schilder, wenn du den Knoten anklickst</span><span><i class="lg-nw"></i>gestrichelt: zählt nur, wenn der Knoten davor zutrifft</span><span><i class="lg-los"></i>orange gepunktet: lässt eine Erinnerung los</span><span><b class="sp sp-pos"></b>Sensor spricht gerade dafür</span><span><b class="sp sp-neg"></b>dagegen</span><span><b class="sp sp-null"></b>gibt gerade nichts</span><span><b class="sp sp-ruht"></b>ruht</span><span><b class="sp sp-unb"></b>weiß nicht</span></div>
+    <div class="karte-in">${vorschau}<details class="hilfe" id="netz-hilfe"><summary>So wird gerechnet</summary><p class="klein">Einen Kasten, einen Sensorpunkt oder ein Schild anklicken: Rechts erscheinen die Einstellungen. Jede Kante gibt Punkte von −10 bis +10: einen Wert, wenn die Quelle zutrifft, und einen, wenn sie nicht zutrifft. „Weiß nicht“ gibt nie Punkte. Die Summe wird zur Wahrscheinlichkeit: 0 Punkte sind 50 %, +3 sind 95 %, −3 sind 5 %.</p></details><div class="legende"><span>Linie: Ein Knoten baut auf einem anderen auf (blau stützt, orange spricht dagegen). Schild anklicken: Gewicht ändern. Bei Knoten mit vielen Eingängen erscheinen die Schilder, wenn du den Knoten anklickst</span><span><i class="lg-nw"></i>gestrichelt: zählt nur, wenn der Knoten davor zutrifft</span><span><i class="lg-los"></i>orange gepunktet: lässt eine Erinnerung los</span><span><b class="sp sp-pos"></b>Sensor spricht gerade dafür</span><span><b class="sp sp-neg"></b>dagegen</span><span><b class="sp sp-null"></b>gibt gerade nichts</span><span><b class="sp sp-ruht"></b>ruht</span><span><b class="sp sp-unb"></b>weiß nicht</span></div>
     <div class="rollen" id="netz-rahmen"><div class="netz${w ? ' hat-wahl' : ''}" style="width:${r1(BR)}px;height:${r1(HO)}px">
       <svg class="netz-svg" width="${r1(BR)}" height="${r1(HO)}" role="group" aria-label="Verbindungen des Schlussnetzes">${pfade}${pillen}</svg>
       ${freiKopf}${knoten}
@@ -497,9 +499,16 @@ function kiText(d) {
 }
 /* Der letzte Entwurf, der noch nicht übernommen ist: Darauf baut die nächste Runde auf. Auch mit Fehlern:
    Die KI bekommt ihn samt Fehlerliste und bessert aus, statt alles neu (und wieder falsch) zu bauen. */
+function kennung(text) { return String(text || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40); }
+function neueKennung(name, rw) {
+  const belegt = new Set();
+  ['fragen', 'hinweise', 'raeume', 'ortsfragen', 'orthinweise', 'merkmale', 'zustaende', 'anker', 'gewohnheiten'].forEach((l) => (rw[l] || []).forEach((e) => belegt.add(e.id)));
+  let s = kennung(name); if (s.length < 2) s = 'frage_neu'; if (/^[0-9]/.test(s)) s = 'k_' + s;
+  let k = s, i = 2; while (belegt.has(k)) k = `${s.slice(0, 46)}_${i++}`; return k;
+}
 function kiBasis(K) {
   for (let i = K.dialog.length - 1; i >= 0; i--) { const d = K.dialog[i]; if (d.rolle !== 'ki') continue; if (d.uebernommen) return null; if (d.E.entwurf) return d.E.entwurf; }
-  return null;
+  return K.fokusBasis || null; /* eine eben angelegte Frage: noch kein Vorschlag, aber schon im Entwurf */
 }
 function kiNachricht(K, type, mitNeu) {
   const runden = K.dialog.map((d) => (d.rolle === 'nutzer' ? { rolle: 'nutzer', text: d.text, vorschlaege: d.vorschlaege || [] } : { rolle: 'ki', text: kiText(d) }));
@@ -507,6 +516,7 @@ function kiNachricht(K, type, mitNeu) {
   if (!runden.length) return null;
   const msg = { type, ziel: runden[0].text.slice(0, 2000), vorschlaege: runden[0].vorschlaege || [], dialog: runden.slice(1), mit_netz: K.mitNetz, mit_daten: K.mitDaten };
   const basis = kiBasis(K); if (basis) msg.basis = basis;
+  if (K.fokus) msg.fokus = K.fokus.id;
   return msg;
 }
 function kiQuelleName(D, id) { const M = modell(D.netz); if (id.startsWith('schluss.')) return 'Antwort „' + (M.namen[id.slice(8)] || id.slice(8)) + '“'; if (id.startsWith('merkmal.')) return 'Merkmal „' + (M.namen[id.slice(8)] || id.slice(8)) + '“'; const q = ((D.katalog || []).find((x) => x.entity_id === id)) || ((D.netz && D.netz.quellen) || {})[id]; return (q && q.name) || id; }
@@ -526,7 +536,7 @@ function kiRunde(D, U, M, d, i, letzte) {
   let fuss = '';
   if (d.uebernommen) fuss = `<p>${marke('gut', 'Übernommen')} Dieser Vorschlag gilt jetzt. Rücknahme unter „Verlauf“.</p>`;
   else if (!letzte) fuss = gut ? '<p class="klein">Älterer Vorschlag. Der neueste steht weiter unten.</p>' : '';
-  else if (gut) fuss = `${d.vergleich ? `<h4>Nachrechner: jetzt gegen Vorschlag</h4>${vergleichTabelle(M, d.vergleich)}` : ''}<div class="knoepfe"><button class="k" data-a="ki-nachrechnen" data-i="${i}"${aus}>${U.laeuft === 'ki-nach' ? 'Rechnet …' : 'Nachrechnen'}</button><button class="k haupt" data-a="ki-uebernehmen" data-i="${i}"${aus}>Übernehmen</button></div><p class="klein">Passt etwas noch nicht? Schreib es unten, die KI ändert den Vorschlag.</p><details class="json" id="ki-json-${i}"><summary>Vorschlag als JSON ansehen</summary><pre>${esc(JSON.stringify(E.entwurf, null, 1))}</pre></details>`;
+  else if (gut) fuss = `${d.vergleich ? `<h4>Nachrechner: jetzt gegen Vorschlag</h4>${vergleichTabelle(modell({ regelwerk: E.entwurf }), d.vergleich)}` : ''}<div class="knoepfe"><button class="k" data-a="ki-nachrechnen" data-i="${i}"${aus}>${U.laeuft === 'ki-nach' ? 'Rechnet …' : 'Nachrechnen'}</button><button class="k" data-a="ki-vorschau" data-i="${i}"${aus}>Im Netz ansehen</button><button class="k haupt" data-a="ki-uebernehmen" data-i="${i}"${aus}>Übernehmen</button></div><p class="klein">Passt etwas noch nicht? Schreib es unten, die KI ändert den Vorschlag.</p><details class="json" id="ki-json-${i}"><summary>Vorschlag als JSON ansehen</summary><pre>${esc(JSON.stringify(E.entwurf, null, 1))}</pre></details>`;
   else if ((E.fehler || []).length) fuss = `<p class="hinweis schlecht">Der Vorschlag hat noch Fehler und lässt sich so nicht übernehmen. ${E.entwurf ? 'Was ging, ist gemerkt: Die KI bekommt ihren Entwurf und genau diese Fehler und bessert nur aus.' : 'Die KI bekommt die Fehler und versucht es anders.'}</p><div class="knoepfe"><button class="k haupt" data-a="ki-korrektur"${aus}>KI um Korrektur bitten</button></div>`;
   const kurz = E.abgeschnitten ? `<p class="hinweis">Die Antwort der KI war zu lang und wurde abgeschnitten. Angekommen ist nur der Anfang. ${letzte && !d.uebernommen ? `Die KI kann dort weitermachen.</p><div class="knoepfe"><button class="k" data-a="ki-weiter"${aus}>KI weitermachen lassen</button></div><p class="klein">Auf Dauer hilft: beim KI-Dienst eine längere Antwort erlauben (in Home Assistant beim AI Task „Maximum tokens“ höher stellen) oder ein stärkeres Modell wählen.` : ''}</p>` : '';
   return `<div class="rede ki"><small>KI</small>
@@ -541,15 +551,24 @@ function vKi(D, U) {
   const knoten = [...M.rw.fragen || [], ...M.rw.ortsfragen || [], ...M.rw.zustaende || []].slice(0, 8);
   const start = n ? '' : `<div class="ki-start"><p>Schreib unten, was HomeBrain wissen oder besser können soll. Die KI fragt nach, schlägt Änderungen am Netz vor, und du kannst so lange weiterreden, bis es passt. Übernommen wird erst, wenn du „Übernehmen“ drückst.</p>${knoten.length ? `<div class="knoepfe">${knoten.map((k) => `<button class="k" data-a="ki-start" data-id="${esc(k.id)}">„${esc(k.name || k.id)}“ verbessern</button>`).join('')}</div>` : ''}</div>`;
   const faden = K.dialog.map((d, i) => kiRunde(D, U, M, d, i, i === letzteKi)).join('');
+  const uebern = K.dialog.some((d) => d.uebernommen);
+  const fokus = K.fokus ? `<p class="hinweis">${K.fokus.art === 'zustand' ? 'Neues Gedächtnis' : 'Neue Frage'} „${esc(K.fokus.name)}“: ${uebern ? 'jetzt im Netz.' : 'noch nicht im Netz. Sie kommt erst mit „Übernehmen“ hinein; vorher kannst du sie nachrechnen und im Netz ansehen.'}</p>` : '';
+  const nf = n ? '' : `<section class="karte"><header><h2>Neue Frage anlegen</h2><small>und mit der KI ins Netz einbauen</small></header><div class="karte-in">
+      <p class="klein">Gib der Frage einen Namen und schreib in einem Satz, was sie erkennen soll. Die KI schlägt vor, woraus sie schließt und welche anderen Knoten sie nutzen. Ein Gedächtnis merkt sich einen Wert, bis etwas dagegen spricht oder ein Auslöser ihn loslässt.</p>
+      <div class="feld"><label class="fl" for="nf-art">Art</label><select id="nf-art" data-ki="nfArt"><option value="frage"${K.nfArt === 'frage' ? ' selected' : ''}>Ja/Nein-Frage</option><option value="zustand"${K.nfArt === 'zustand' ? ' selected' : ''}>Gedächtnis (mehrere Werte)</option></select></div>
+      <div class="feld"><label class="fl" for="nf-name">Name</label><input type="text" id="nf-name" data-ki="nfName" value="${esc(K.nfName)}" placeholder="zum Beispiel: Jemand liest" autocomplete="off"></div>
+      <div class="feld"><label class="fl" for="nf-was">Was soll sie erkennen?</label><textarea id="nf-was" data-ki="nfWas" rows="2" placeholder="zum Beispiel: Ich sitze abends mit Licht auf dem Sofa und lese.">${esc(K.nfWas)}</textarea></div>
+      <div class="feld"><label class="fl" for="nf-werte">Nur für ein Gedächtnis: mögliche Werte, durch Komma getrennt</label><input type="text" id="nf-werte" data-ki="nfWerte" value="${esc(K.nfWerte)}" placeholder="zum Beispiel: daheim, fort" autocomplete="off"></div>
+      <div class="knoepfe"><button class="k haupt" data-a="nf-anlegen"${U.laeuft ? ' disabled' : ''}>Anlegen und mit der KI einbauen</button></div></div></section>`;
   const offen = denkt ? `<div class="rede ki denkt"><small>KI</small><p>Die KI denkt nach … Das kann eine Minute dauern.</p></div>` : wartet ? `<div class="rede ki"><small>Noch keine Antwort</small>${K.keinDienst ? `<p class="hinweis">${esc(K.keinDienst)}</p>` : '<p>Auf deine letzte Nachricht gibt es noch keine Antwort.</p>'}<div class="knoepfe"><button class="k haupt" data-a="ki-nochmal"${U.laeuft ? ' disabled' : ''}>Noch einmal senden</button></div><p class="klein">Du kannst unter „Einstellungen“ einen anderen KI-Dienst wählen oder unter „Was geht an die KI?“ die Anfrage kopieren und die Antwort von Hand einfügen.</p></div>` : '';
   const chips = K.vorschlaege.length ? `<div class="chips">${K.vorschlaege.map((v) => `<span class="chip">Messgröße: ${esc(kiQuelleName(D, v))}<button class="x" data-a="ki-vor-weg" data-id="${esc(v)}" aria-label="${esc(kiQuelleName(D, v))} entfernen">×</button></span>`).join('')}</div>` : '';
   const sucher = K.sucheOffen ? `<div class="sucher"><div class="feld"><label class="fl" for="ki-suche">Welche Messgröße soll helfen? Suche nach Name oder Entität</label><input type="text" id="ki-suche" data-ki="suche" value="${esc(K.suche)}" placeholder="zum Beispiel: Sofa" autocomplete="off"></div><div id="ki-treffer">${kiTreffer(D, K)}</div></div>` : '';
   const X = D.dienste || {}, A = K.anfrage;
   const ohne = A ? (A.legende || []).filter((l) => !l.bezeichnung).length : 0;
   const leg = A ? [...(A.legende || [])].sort((x, y) => (y.weggelassen || []).length - (x.weggelassen || []).length) : [];
-  return `<div class="stapel">
+  return `<div class="stapel">${nf}
     <section class="karte"><header><h2>Gespräch mit der KI</h2>${n ? `<small><button class="k leise" data-a="ki-neu"${U.laeuft ? ' disabled' : ''}>Neues Gespräch</button></small>` : '<small>Netz beginnen, erweitern, verbessern</small>'}</header><div class="karte-in">
-      ${start}${n || denkt ? `<div class="gespraech">${faden}${offen}</div>` : ''}<span id="ki-ende"></span>
+      ${fokus}${start}${n || denkt ? `<div class="gespraech">${faden}${offen}</div>` : ''}<span id="ki-ende"></span>
       <div class="verfasser">${chips}
         <div class="feld"><label class="fl" for="ki-text">${n ? 'Deine Antwort oder dein nächster Wunsch' : 'Was soll HomeBrain wissen oder besser können?'}</label><textarea id="ki-text" data-ki="text" rows="3" placeholder="${n ? 'Zum Beispiel: Nimm dafür lieber die Zone am Sofa. Oder: Das stimmt nachts nicht.' : 'Zum Beispiel: Ich möchte wissen, ob gerade jemand am Schreibtisch arbeitet.'}">${esc(K.text)}</textarea></div>
         ${sucher}
@@ -637,7 +656,7 @@ function vAuff(D, U) {
 
 const REITER = [['antworten', 'Antworten'], ['netz', 'Netz'], ['messen', 'Messen'], ['messpunkte', 'Messpunkte'], ['auffaellig', 'Auffälliges'], ['ki', 'KI-Dialog'], ['verlauf', 'Verlauf']];
 const ANSICHT = { antworten: vAntworten, netz: vNetz, messen: vMessen, messpunkte: vMesspunkte, auffaellig: vAuff, ki: vKi, verlauf: vVerlauf };
-const neuerZustand = () => ({ reiter: 'antworten', offen: new Set(), rueck: null, wahl: null, entwurf: null, laeuft: null, ki: { text: '', vorschlaege: [], suche: '', sucheOffen: false, woerterText: null, mitNetz: true, mitDaten: false, dialog: [], anfrage: null, antwortText: '', keinDienst: false, dienst: '', neu: { kennung: '', name: '', art: 'anthropic', url: '', modell: '', token: '' } }, es: null });
+const neuerZustand = () => ({ reiter: 'antworten', offen: new Set(), rueck: null, wahl: null, vorschau: null, entwurf: null, laeuft: null, ki: { text: '', vorschlaege: [], suche: '', sucheOffen: false, woerterText: null, mitNetz: true, mitDaten: false, dialog: [], anfrage: null, antwortText: '', keinDienst: false, dienst: '', nfArt: 'frage', nfName: '', nfWas: '', nfWerte: '', fokus: null, fokusBasis: null, neu: { kennung: '', name: '', art: 'anthropic', url: '', modell: '', token: '' } }, es: null });
 
 const STIL = `
 :host{--hb-akzent:var(--hw18-info,var(--primary-color,#0277bd));--hb-fokus:var(--accent-color,var(--hb-akzent));--hb-karte:var(--hw18-l1,var(--card-background-color,#fff));--hb-element:var(--hw18-l3,var(--card-background-color,#fff));--hb-bg:var(--hw18-l0,var(--primary-background-color,#f1f3f6));--hb-flaeche:var(--hw18-l2,var(--secondary-background-color,#edf0f4));--hb-text:var(--hw18-text,var(--primary-text-color,#1a1f25));--hb-text2:var(--hw18-text-2,var(--secondary-text-color,#5a6671));--hb-linie:var(--hw18-edge,var(--divider-color,#dce1e7));--hb-gut:var(--hw18-ok,var(--success-color,#2e7d32));--hb-warn:var(--hw18-warn,var(--warning-color,#a86400));--hb-schlecht:var(--hw18-bad,var(--error-color,#c62828));--hb-gegen:var(--accent-color,#c8772a);--hb-auf:var(--hw18-on-solid,var(--text-primary-color,#fff));
@@ -863,7 +882,7 @@ class HomeBrainPanel extends Basis {
     const kiAblegen = () => { const text = K.text.trim() || (K.vorschlaege.length ? 'Bitte nimm diese Messgröße dazu.' : ''); if (!text) return true; if (text.length < 3) { this.melde('Bitte etwas mehr schreiben.'); return false; } K.dialog.push({ rolle: 'nutzer', text, vorschlaege: K.vorschlaege }); K.text = ''; K.vorschlaege = []; K.sucheOffen = false; K.suche = ''; return true; };
     switch (a) {
       case 'menue': this.dispatchEvent(new CustomEvent('hass-toggle-menu', { bubbles: true, composed: true })); return;
-      case 'reiter': U.reiter = d.id; break;
+      case 'reiter': U.reiter = d.id; U.vorschau = null; break;
       case 'neu-laden': await this.lade(); this.melde('Aktualisiert.'); break;
       case 'warum': U.offen.has(d.id) ? U.offen.delete(d.id) : U.offen.add(d.id); break;
       case 'rueck': U.rueck = U.rueck === d.id ? null : d.id; break;
@@ -897,6 +916,23 @@ class HomeBrainPanel extends Basis {
       case 'ki-antwort': { if (!K.antwortText.trim()) { this.melde('Bitte zuerst die Antwort der KI einfügen.'); return; } if (!K.anfrage) { this.melde('Bitte zuerst „Zeigen, was an die KI geht“ drücken. Die Antwort gehört zu genau dieser Anfrage.'); return; } if (!kiAblegen()) return; const text = K.antwortText; return kiRunde('ki-antwort', () => this.ws({ type: 'homebrain/ki/antwort', text })); }
       case 'ki-nachrechnen': { const r0 = K.dialog[+d.i]; if (!r0 || !r0.E) return; return this._mit('ki-nach', async () => { const r = await this.ws({ type: 'homebrain/nachrechnen', tage: 7, regelwerk: r0.E.entwurf }); r0.vergleich = r.vergleich || {}; }); }
       case 'ki-uebernehmen': { const r0 = K.dialog[+d.i]; if (!r0 || !r0.E || !r0.E.entwurf) return; const erste = (K.dialog.find((x) => x.rolle === 'nutzer') || {}).text || ''; return this._mit('speichern', async () => { await this.ws({ type: 'homebrain/regelwerk/setzen', regelwerk: r0.E.entwurf, grund: ('KI-Dialog: ' + erste.trim()).slice(0, 120) }); r0.uebernommen = true; await this._gespeichert('Übernommen.'); }); }
+      case 'nf-anlegen': {
+        if (U.laeuft) return;
+        const name = (K.nfName || '').trim(), was = (K.nfWas || '').trim();
+        if (name.length < 3 || was.length < 10) { this.melde('Bitte einen Namen und einen Satz eingeben, was die Frage erkennen soll.'); return; }
+        const rw = klon((D.netz && D.netz.regelwerk) || {}), id = neueKennung(name, rw), gedaechtnis = K.nfArt === 'zustand';
+        if (gedaechtnis) {
+          const werte = [...new Set((K.nfWerte || '').split(/[,;]+/).map(kennung).filter((w) => w.length >= 2 && w !== 'unbekannt'))];
+          if (werte.length < 2) { this.melde('Ein Gedächtnis braucht mindestens zwei Werte, zum Beispiel: daheim, fort.'); return; }
+          (rw.zustaende = rw.zustaende || []).push({ id, name, beschreibung: was, werte, verweildauer_s: 3600, takt_s: 600, mindestdauer_s: 60 });
+        } else (rw.fragen = rw.fragen || []).push({ id, name, beschreibung: was });
+        K.fokus = { id, name, art: gedaechtnis ? 'zustand' : 'frage' }; K.fokusBasis = rw;
+        K.text = `${gedaechtnis ? 'Neues Gedächtnis' : 'Neue Frage'} „${name}“: ${was} Bitte baue ${gedaechtnis ? 'es' : 'sie'} ins Netz ein: woraus ${gedaechtnis ? 'es' : 'sie'} schließt und welche anderen Knoten ${gedaechtnis ? 'es' : 'sie'} nutzen sollen.`;
+        K.nfName = K.nfWas = K.nfWerte = '';
+        return this._aktion({ a: 'ki-senden' });
+      }
+      case 'ki-vorschau': { const r0 = K.dialog[+d.i]; if (!r0 || !r0.E || !r0.E.entwurf) return; U.vorschau = r0.E.entwurf; U.reiter = 'netz'; break; }
+      case 'vorschau-ende': U.vorschau = null; U.reiter = 'ki'; break;
       case 'ki-neu': { const dienst = K.dienst; U.ki = neuerZustand().ki; U.ki.dienst = dienst; break; }
       default: return;
     }

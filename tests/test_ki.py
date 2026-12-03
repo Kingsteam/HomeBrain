@@ -893,3 +893,73 @@ async def test_unlesbare_antwort_einmal_nachfassen(hass, setup, hass_ws_client, 
     r = await client.receive_json()
     assert r["error"]["code"] == "ungueltig" and "Maximum tokens" in r["error"]["message"]
     assert len(gesehen) == 4
+
+
+async def test_neue_frage_mit_der_ki_einbauen(hass, setup, hass_ws_client, monkeypatch):
+    """0.10: Eine eben angelegte Frage baut die KI aus und fügt sie ins Netz ein; Namen bleiben im Haus."""
+    await _bereit(hass, setup, monkeypatch)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "homebrain/regelwerk/get"})
+    rw = (await client.receive_json())["result"]
+    alt_fragen = [f["id"] for f in rw["fragen"]]
+    rw["fragen"].append(
+        {"id": "erika_liest", "name": "Erika liest im Kinderzimmer", "beschreibung": "Erika liest abends"}
+    )
+    anfrage = {
+        "type": "homebrain/ki/anfrage",
+        "ziel": "Neue Frage „Erika liest im Kinderzimmer“: Erika liest abends im Bett.",
+        "basis": rw,
+        "fokus": "erika_liest",
+        "mit_netz": False,
+    }
+    await client.send_json_auto_id(anfrage)
+    r = await client.receive_json()
+    assert r["success"], r
+    text = r["result"]["anfrage"]
+    for wort in GEHEIM:
+        assert wort not in text, wort
+    assert "## Neuer Knoten" in text and "## Entwurf" in text  # mit Netz, auch wenn mit_netz aus ist
+    fokus = text.split("## Neuer Knoten\nDer Bewohner hat den Knoten ")[1].split(" ")[0]
+    assert fokus.startswith("f") and f'"id":"{fokus}"' in text
+    radar = next(
+        z["schluessel"] for z in r["result"]["legende"] if z["klartext"] == "binary_sensor.radar_kinderzimmer"
+    )
+    andere = next(z for z in text.split('"') if z.startswith("f") and z != fokus and len(z) == 3)
+    antwort = {
+        "erklaerung": f"{fokus} schließt aus dem Radar und hilft {andere}.",
+        "aendern": [{"art": "frage", "id": fokus, "felder": {"name": "lesen", "startwert": -1}}],
+        "hinzufuegen": {
+            "hinweise": [
+                {"id": "liest_radar", "frage": fokus, "quelle": radar, "punkte": 2, "punkte_nein": -2},
+                {"id": "nutzt_lesen", "frage": andere, "quelle": f"schluss.{fokus}", "punkte": 1},
+            ]
+        },
+    }
+    await client.send_json_auto_id({"type": "homebrain/ki/antwort", "text": json.dumps(antwort)})
+    e = (await client.receive_json())["result"]
+    assert not e["fehler"], e["fehler"]
+    neu = next(f for f in e["entwurf"]["fragen"] if f["id"] == "erika_liest")
+    assert neu["name"] == "Erika liest im Kinderzimmer" and neu["startwert"] == -1  # Name bleibt
+    hinweise = {h["id"]: h for h in e["entwurf"]["hinweise"]}
+    assert hinweise["liest_radar"]["quelle"] == "binary_sensor.radar_kinderzimmer"
+    assert hinweise["nutzt_lesen"]["quelle"] == "schluss.erika_liest"
+    assert hinweise["nutzt_lesen"]["frage"] in alt_fragen
+    assert "„Erika liest im Kinderzimmer“" in e["erklaerung"]
+
+    # Probe-Rechnung über die Vergangenheit: Der neue Knoten erscheint als neu
+    await client.send_json_auto_id({"type": "homebrain/nachrechnen", "tage": 1, "regelwerk": e["entwurf"]})
+    v = (await client.receive_json())["result"]["vergleich"]
+    assert v["erika_liest"]["alt"] is None and v["erika_liest"]["neu"] is not None
+
+    # Gespeichert ist nichts
+    await client.send_json_auto_id({"type": "homebrain/regelwerk/get"})
+    assert "erika_liest" not in [f["id"] for f in (await client.receive_json())["result"]["fragen"]]
+
+    await client.send_json_auto_id(anfrage | {"fokus": "gibt_es_nicht"})
+    assert (await client.receive_json())["error"]["code"] == "ungueltig"
+
+
+def test_anfrage_mit_fokus_nennt_den_neuen_knoten():
+    text = baue_anfrage("Neue Frage", [], [], {}, {"fragen": [{"id": "f09"}]}, fokus="f09")
+    assert "## Neuer Knoten\nDer Bewohner hat den Knoten f09 eben neu angelegt" in text
+    assert "schluss.f09" in text

@@ -128,6 +128,18 @@ Antworte NUR mit einem JSON-Objekt:
 Kein Text vor oder nach dem JSON, keine Kommentare. Ist noch etwas unklar, stelle eine rueckfrage
 und lasse die Listen leer."""
 
+FOKUS_ANLEITUNG = """Der Bewohner hat den Knoten {fokus} eben neu angelegt. Er steht schon im Netz,
+hat aber noch keine Kanten. Was er bedeuten soll, steht im Ziel. Baue genau diesen Knoten aus und
+füge ihn ins Netz ein:
+1. Woraus er schließt: bei einer Frage hinweise, bei einem Zustandsknoten beobachtungen (und, wo es
+   passt, tore, loslassen und verfall_s). Nimm zuerst bestehende Knoten und Merkmale als Quelle
+   („schluss.<id>“, „merkmal.<id>“), sonst Sensoren aus dem Katalog.
+2. Wo er hingehört: Prüfe, welche bestehenden Knoten ihn als Quelle nutzen sollten, und schlage dafür
+   höchstens drei Kanten vor (Quelle „schluss.{fokus}“). Ändere bestehende Knoten sonst nicht.
+3. Einen anker, wenn es einen sicheren Moment gibt, an dem die Wahrheit feststeht.
+Kennung und Namen von {fokus} bleiben, wie sie sind. Ändere den Knoten mit „aendern“, lege ihn
+nicht neu an."""
+
 KATALOG_SPALTEN = (
     "quelle", "bereich", "domaene", "geraeteklasse", "plattform", "bezeichnung", "einheit", "aktuell",
     "zustaende", "attribute", "im_netz",
@@ -170,13 +182,19 @@ def baue_anfrage(
     vorschlaege: list[dict[str, Any]] | None = None,
     ist_entwurf: bool = False,
     entwurf_fehler: list[str] | None = None,
+    fokus: str | None = None,
 ) -> str:
-    """Der ganze Text für die KI. Alle Teile sind schon umgeschlüsselt."""
+    """Der ganze Text für die KI. Alle Teile sind schon umgeschlüsselt.
+
+    `fokus`: Schlüssel eines eben angelegten Knotens; dann baut die KI nur ihn aus und fügt ihn ein.
+    """
 
     def knapp(x: Any) -> str:
         return json.dumps(x, ensure_ascii=False, separators=(",", ":"))
 
     teile = [ANLEITUNG, "## Ziel des Bewohners\n" + ziel.strip()]
+    if fokus:
+        teile.append("## Neuer Knoten\n" + FOKUS_ANLEITUNG.format(fokus=fokus))
     if dialog:
         zeilen = [
             f"{'Bewohner' if d.get('rolle') == 'nutzer' else 'Du'}: {d.get('text', '').strip()}"

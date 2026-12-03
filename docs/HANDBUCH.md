@@ -77,12 +77,26 @@ So verknüpfst du von Hand:
 
 Größere Umbauten (neue Knoten, mehrere Voraussetzungen) gehen über den KI-Dialog oder das Regelwerk als Datei.
 
+## Gedächtnis: merken und loslassen (ab 0.10)
+Ein **Zustandsknoten** ist ein Gedächtnis. Er merkt sich einen Wert (zum Beispiel „daheim“), bis etwas dagegen spricht. Damit eine Erinnerung nicht ewig gilt, gibt es zwei Wege, sie loszulassen:
+- **Auslöser:** Ein Ereignis löscht die Erinnerung, sobald es eintritt. Danach zeigt der Knoten „weiß nicht“, bis wieder etwas für einen Wert spricht. Ein Auslöser kann den Knoten auch auf einen bestimmten Wert setzen. Beispiel: „Der Sender am Hund ist länger als 10 Minuten weit weg“ lässt „Hund daheim“ los.
+- **Verblassen:** Ohne Bestätigung verblasst die Erinnerung langsam, zum Beispiel in etwa 12 Stunden.
+
+In der Netz-Ansicht sind Auslöser aus anderen Knoten **orange gepunktete Linien**. Auslöser direkt aus einem Sensor sind Punkte im Kasten. Rechts in den Einstellungen des Knotens steht unter „Loslassen“, was ihn löscht und wie schnell er verblasst. Nach einem Auslöser steht im Kasten „weiß nicht, losgelassen“. Auslöser und Verblassen richtet man über den KI-Dialog oder im Regelwerk ein (Felder `loslassen` und `verfall_s`).
+
 ## KI-Dialog: Netz mit einer KI verbessern (ab 0.8.1)
 Panel „HomeBrain“, Reiter „KI-Dialog“.
 1. Unten schreiben, was HomeBrain wissen oder besser können soll, und „Senden“. Die Knöpfe „… verbessern“ füllen den Anfang für eine bestehende Antwort aus.
 2. Die KI fragt nach oder schlägt Änderungen vor. Darunter einfach weiterschreiben: Die KI ändert ihren Vorschlag, bis er passt.
 3. **Messgröße dazunehmen:** Wenn ein bestimmter Sensor helfen würde, den Knopf drücken, nach Name oder Entität suchen, antippen. Der Sensor hängt dann an der Nachricht. Am besten dazuschreiben, wofür er gut ist („Wenn die Zone am Sofa belegt ist, sitzt jemand“).
 4. „Nachrechnen“ zeigt, was der Vorschlag an den letzten sieben Tagen geändert hätte. „Übernehmen“ speichert ihn. Rücknahme unter „Verlauf“.
+
+**Neue Frage anlegen (ab 0.10):** Oben im Reiter „KI-Dialog“ steht „Neue Frage anlegen“.
+1. Art wählen: Ja/Nein-Frage oder Gedächtnis. Ein Gedächtnis braucht mindestens zwei Werte, zum Beispiel „daheim, fort“.
+2. Namen und einen Satz eingeben, was die Frage erkennen soll, dann „Anlegen und mit der KI einbauen“.
+3. Die KI schlägt vor, woraus die Frage schließt und welche anderen Knoten sie nutzen sollen. Darunter weiterschreiben, bis es passt.
+4. „Nachrechnen“ zeigt, wie oft die neue Frage in den letzten sieben Tagen Ja gesagt hätte. „Im Netz ansehen“ zeigt den Vorschlag als Vorschau im Netz; „Zurück zum Gespräch“ führt zurück.
+5. Erst „Übernehmen“ bringt die Frage ins Netz. Rücknahme unter „Verlauf“.
 
 **Wenn etwas nicht klappt (ab 0.9):**
 - **„Das ging nicht“ unter einem Vorschlag:** Einzelne Bausteine der KI waren falsch. Was ging, ist gemerkt. „KI um Korrektur bitten“ schickt der KI ihren Entwurf und genau diese Fehler; sie bessert nur aus, statt von vorn zu beginnen.

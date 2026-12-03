@@ -175,6 +175,8 @@ _KI = {
     vol.Optional("vorschlaege", default=list): [str],
     # Entwurf aus der vorigen Runde: Darauf baut die nächste Antwort auf (gespeichert wird nichts)
     vol.Optional("basis"): dict,
+    # Kennung eines eben angelegten Knotens: Die KI baut nur ihn aus und fügt ihn ins Netz ein
+    vol.Optional("fokus"): vol.All(str, vol.Length(min=2, max=50)),
 }
 
 
@@ -264,6 +266,9 @@ async def _anfrage(hass: HomeAssistant, e: Any, msg: dict) -> dict[str, Any]:
         except (KeyError, TypeError, ValueError) as err:
             raise ValueError(f"Der Entwurf aus der vorigen Runde ist nicht lesbar: {err}") from err
     daten = rw.to_dict()
+    fokus = msg.get("fokus")
+    if fokus and not (rw.frage(fokus) or rw.zustand(fokus) or rw.ortsfrage(fokus)):
+        raise ValueError(f"Den neuen Knoten {fokus!r} gibt es im Entwurf nicht.")
     s = Schluessel()
     merke_regelwerk(s, daten)  # zuerst, damit Räume und Knoten ihre Schlüssel-Art bekommen
     katalog = ws.katalog_von(hass, rw.quellen())
@@ -273,7 +278,7 @@ async def _anfrage(hass: HomeAssistant, e: Any, msg: dict) -> dict[str, Any]:
     je_quelle = {s.her[k["quelle"]]: k for k in kat}
     woerter = rt.ki.get("woerter") or ()
     netz = None
-    if msg["mit_netz"] or basis is not None:
+    if msg["mit_netz"] or basis is not None or fokus:
         netz = regelwerk_anonym(s, daten, orte, woerter, knapp=True)
     # Fehler im Entwurf der vorigen Runde: Die KI bekommt sie genau, zusammen mit dem Entwurf.
     entwurf_fehler = fehler_anonym(s, rw.validate()[:MAX_FEHLER_AN_KI]) if basis is not None else None
@@ -311,6 +316,7 @@ async def _anfrage(hass: HomeAssistant, e: Any, msg: dict) -> dict[str, Any]:
         vorschlaege=vor,
         ist_entwurf=basis is not None,
         entwurf_fehler=entwurf_fehler,
+        fokus=s.hin.get(fokus) if fokus else None,
     )
     hass.data[KI_STAND] = (s, daten if basis is not None else None)
     # Die Legende geht nur an die eigene Oberfläche, nie an die KI.
