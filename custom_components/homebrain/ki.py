@@ -29,6 +29,10 @@ schlägst du schon vor, was geht. Was der Katalog nicht hergibt, baust du so gut
 den Rest unter messpunkte_fehlen. Die erklaerung ist für einen Laien: kurz, in einfachen Worten, was
 der Vorschlag tut und woran man es merkt, ohne Schlüssel aufzuzählen.
 
+Keine Kreise: Ein Knoten darf nie, auch nicht über Umwege, auf sich selbst aufbauen. Bevor du eine
+Kante von „schluss.A“ nach B legst, prüf im Netz, ob A schon (direkt oder über andere Knoten) von B
+abhängt; dann such eine andere Quelle. Ein Baustein, der einen Kreis schlösse, wird abgelehnt.
+
 Wozu das Netz da ist: Einzelne Sensoren irren oder fallen aus (ein Radar hält ein Tier für einen
 Menschen, eine Zone bleibt belegt). Verlass dich deshalb nie auf einen einzigen Messwert. Stütze jede
 Antwort auf mehrere unabhängige Signale, die einander ersetzen können: Was das eine Signal nicht sicher
@@ -164,6 +168,8 @@ füge ihn ins Netz ein:
 2. Wo er hingehört: Prüfe, welche bestehenden Knoten ihn als Quelle nutzen sollten, und schlage dafür
    höchstens drei Kanten vor (Quelle „schluss.{fokus}“). Ändere bestehende Knoten sonst nicht.
 3. Einen anker, wenn es einen sicheren Moment gibt, an dem die Wahrheit feststeht.
+Achtung Kreis: Ein Knoten, den du in Schritt 2 auf {fokus} aufbauen lässt, darf in Schritt 1 nicht
+Quelle von {fokus} sein, auch nicht über Umwege. Entscheide dich je Knoten für eine Richtung.
 Kennung und Namen von {fokus} bleiben, wie sie sind. Ändere den Knoten mit „aendern“, lege ihn
 nicht neu an."""
 
@@ -355,7 +361,17 @@ def baue_entwurf(
         nonlocal entwurf
         try:
             neu = tun(entwurf, art, *args)[0]
-            Regelwerk.from_dict(neu)  # der Entwurf muss lesbar bleiben
+            kreis = Regelwerk.from_dict(neu).reihenfolge()[1]  # der Entwurf muss lesbar bleiben
+            if kreis and not Regelwerk.from_dict(entwurf).reihenfolge()[1]:
+                # Gleich beim Einbauen ablehnen, nicht erst am Ende: Dieser Baustein schlösse einen Kreis.
+                raise ae.AenderungFehler(
+                    kreis[0]
+                    .replace("Kreis im Netz", "würde einen Kreis bilden")
+                    .replace(
+                        "Eine der Verbindungen auf diesem Weg muss weg.",
+                        "Lass diese Verbindung weg oder nimm eine Quelle, die nicht vom Ziel abhängt.",
+                    )
+                )
         except (ae.AenderungFehler, KeyError, TypeError, ValueError) as err:
             was = f"Feld {err} fehlt" if isinstance(err, KeyError) else str(err)
             fehler.append(f"{aktion} {art} {kennung!r}: {was}")

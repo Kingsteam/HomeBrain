@@ -378,7 +378,7 @@ function vEditor(D, U, M, K) {
     if (!h || !E) return `<p>Diese Kante gibt es nicht mehr.</p>${zu}`;
     const f = E.f, gruppen = [...new Set(M.L('hinweise').map((x) => x.gruppe).filter(Boolean))];
     const live = ((((D.netz && D.netz.antworten) || {})[h.frage] || {}).hinweise || []).find((b) => b.id === h.id);
-    const zu_ = nachfolger(K, 'k:' + h.frage), wahl = [...M.L('fragen').filter((x) => !zu_.has('k:' + x.id)).map((x) => ['schluss.' + x.id, x.name || x.id]), ...M.L('merkmale').map((x) => ['merkmal.' + x.id, x.name || x.id])];
+    const zu_ = nachfolger(K, 'k:' + h.frage), wahl = [...M.L('fragen').filter((x) => !zu_.has('k:' + x.id)).map((x) => ['schluss.' + x.id, x.name || x.id]), ...M.L('merkmale').filter((x) => !zu_.has('m:' + x.id)).map((x) => ['merkmal.' + x.id, x.name || x.id])];
     const opt = (v, t) => `<option value="${esc(v)}"${f.nw === v ? ' selected' : ''}>${esc(t)}</option>`;
     const nwFeld = f.nw === null
       ? `<div class="feld"><span class="fl">Zählt nur, wenn</span><div class="chips">${(h.nur_wenn || []).map((b) => `<span class="chip">${esc(nwText(M, b))}</span>`).join('')}</div><p class="klein">Diese Voraussetzung lässt sich hier nur ansehen. Ändern geht über den KI-Dialog.</p></div>`
@@ -441,7 +441,7 @@ function vEditor(D, U, M, K) {
 /* Einen anderen Knoten als Quelle anhängen: So entsteht das Netz von Hand. */
 function verknFeld(M, K, id) {
   const zu = nachfolger(K, 'k:' + id), da = new Set(K.filter((k) => k.nach === 'k:' + id && k.typ === 'hinweis').map((k) => k.von));
-  const wahl = [...M.L('fragen').filter((x) => !zu.has('k:' + x.id) && !da.has('k:' + x.id)).map((x) => ['schluss.' + x.id, 'Antwort: ' + (x.name || x.id)]), ...M.L('merkmale').filter((x) => !da.has('m:' + x.id)).map((x) => ['merkmal.' + x.id, 'Merkmal: ' + (x.name || x.id)])];
+  const wahl = [...M.L('fragen').filter((x) => !zu.has('k:' + x.id) && !da.has('k:' + x.id)).map((x) => ['schluss.' + x.id, 'Antwort: ' + (x.name || x.id)]), ...M.L('merkmale').filter((x) => !da.has('m:' + x.id) && !zu.has('m:' + x.id)).map((x) => ['merkmal.' + x.id, 'Merkmal: ' + (x.name || x.id)])];
   if (!wahl.length) return '';
   return `<div class="feld"><label class="fl" for="verkn">Auf einem anderen Knoten aufbauen</label><select id="verkn"><option value="">Knoten wählen …</option>${wahl.map(([q, n]) => `<option value="${esc(q)}">${esc(n)}</option>`).join('')}</select><div class="knoepfe"><button class="k" data-a="verknuepfen" data-id="${esc(id)}">Verknüpfen</button></div><p class="klein">Legt eine Kante von dem gewählten Knoten hierher an (+2, wenn er zutrifft). Das Gewicht stellst du danach ein.</p></div>`;
 }

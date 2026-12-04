@@ -1120,3 +1120,28 @@ def test_aenderungen_stehen_in_klartext_da():
         "orthinweis", {"quelle": "a.b", "ortsfrage": "o", "raum": "kueche", "punkte": -2}, {}
     ) == ("a.b an → „o“ ist kueche: -2 Punkte")
     assert unterschied({"gruppe": None}, {"gruppe": "g"}) == "Gruppe – → g"
+
+
+def test_baustein_mit_kreis_wird_gleich_beim_einbauen_abgelehnt():
+    """0.11.1: Ein Kreis wird nicht erst am Ende entdeckt; nur der Baustein, der ihn schlösse, fällt weg."""
+    echt = radar_regelwerk()
+    s_ = Schluessel()
+    regelwerk_anonym(s_, echt)
+    antwort = {
+        "hinzufuegen": {
+            "fragen": [{"id": "neu", "name": "Neu"}],
+            "hinweise": [
+                {"id": "neu_aus_a", "frage": "neu", "quelle": "schluss.mensch_raum_a", "punkte": 2},
+                {"id": "a_aus_neu", "frage": "mensch_raum_a", "quelle": "schluss.neu", "punkte": 2},
+            ],
+        }
+    }
+    e = baue_entwurf(echt, antwort, s_)
+    assert [a["id"] for a in e["aenderungen"]] == ["neu", "neu_aus_a"]
+    assert (
+        len(e["fehler"]) == 1
+        and "a_aus_neu" in e["fehler"][0]
+        and "würde einen Kreis bilden" in e["fehler"][0]
+    )
+    assert "→" in e["fehler"][0]
+    assert Regelwerk.from_dict(e["entwurf"]).validate() == []

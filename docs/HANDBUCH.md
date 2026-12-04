@@ -104,6 +104,8 @@ Panel „HomeBrain“, Reiter „KI-Dialog“.
 
 **Was ändert sich wirklich? (ab 0.11.1):** Unter „Änderungen am Netz“ steht jede Änderung als Satz: woher, unter welcher Bedingung, wohin, wie viele Punkte, mit welcher Voraussetzung. Bei geänderten Einträgen steht dahinter, was vorher galt („Punkte 3 → 1“).
 
+**Kreise (ab 0.11.1):** Ein Knoten darf nicht über Umwege auf sich selbst aufbauen. HomeBrain lässt das gar nicht erst entstehen: In der Netz-Ansicht stehen solche Knoten nicht zur Auswahl, und einen Baustein der KI, der einen Kreis schlösse, lehnt HomeBrain sofort ab („würde einen Kreis bilden: a → b → a“). Der Rest des Vorschlags bleibt.
+
 **„Zum Prüfen“ unter einem Vorschlag:** Kein Fehler, der Vorschlag gilt trotzdem. Meist heißt es, dass zwei Kanten in dieselbe Frage denselben Sensor lesen und ihn damit doppelt zählen. Neue Kanten der KI legt HomeBrain in so einem Fall selbst in eine gemeinsame Gruppe (dann zählt nur die stärkere). Gezeigt wird nur, was der Vorschlag berührt; eine Kante, die auf einer anderen Antwort beruht (etwa „Anwesenheit im Raum“), zählt als eigene Beobachtung und wird nicht gemeldet.
 
 **Wenn etwas nicht klappt (ab 0.9):**
