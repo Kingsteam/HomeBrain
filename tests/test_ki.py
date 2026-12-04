@@ -550,9 +550,10 @@ async def test_ki_anfrage_ueber_websocket_ist_anonym(hass, setup, hass_ws_client
     await client.send_json_auto_id({"type": "homebrain/ki/antwort", "text": json.dumps(antwort)})
     e = (await client.receive_json())["result"]
     assert e["erklaerung"] == "„Erika schläft“ wird vorsichtiger."
-    assert e["aenderungen"] == [
+    assert [{k: v for k, v in a.items() if k != "text"} for a in e["aenderungen"]] == [
         {"aktion": "aendern", "art": "hinweis", "id": "erika_handy", "name": "Handy von Erika lädt"}
     ]
+    assert e["aenderungen"][0]["text"].endswith("(Punkte 2 → 1)")  # Klartext, nur im Haus
     assert e["entwurf"]["hinweise"][0]["punkte"] == 1
     await client.send_json_auto_id({"type": "homebrain/regelwerk/get"})
     assert (await client.receive_json())["result"]["hinweise"][0]["punkte"] == 2
@@ -1084,3 +1085,38 @@ async def test_ki_bessert_fehler_selbst_nach(hass, setup, hass_ws_client, monkey
     assert e["erklaerung"] == "Neue Frage mit einem Hinweis."  # die erste Erklärung bleibt
     for wort in GEHEIM:
         assert wort not in gesehen[1], wort
+
+
+def test_aenderungen_stehen_in_klartext_da():
+    """0.11.1: Unter dem Vorschlag steht, was eine Kante tut, nicht nur ihre Kennung."""
+    from custom_components.homebrain.klartext import beschreibe, unterschied
+
+    echt = radar_regelwerk()
+    s_ = Schluessel()
+    regelwerk_anonym(s_, echt)
+    antwort = {
+        "hinzufuegen": {
+            "fragen": [{"id": "neu", "name": "Neu"}],
+            "hinweise": [
+                {
+                    "id": "neu_radar",
+                    "frage": "neu",
+                    "quelle": s_.hin["binary_sensor.radar_a"],
+                    "punkte": 3,
+                    "nur_wenn": [
+                        {"quelle": "schluss.mensch_raum_a", "bedingung": {"art": "zahl_unter", "wert": 40}}
+                    ],
+                }
+            ],
+        },
+        "aendern": [{"art": "hinweis", "id": "radar_belegt", "felder": {"punkte": 1}}],
+    }
+    e = baue_entwurf(echt, antwort, s_, namen={"binary_sensor.radar_a": "Radar A"})
+    text = {a["id"]: a["text"] for a in e["aenderungen"]}
+    assert text["neu_radar"] == "„Radar A“ an → „Neu“: +3 Punkte, nur wenn „Mensch in Raum A“ unter 40 %"
+    assert text["radar_belegt"].endswith("(Punkte 3 → 1)")
+    assert text["neu"] == "Frage „Neu“"
+    assert beschreibe(
+        "orthinweis", {"quelle": "a.b", "ortsfrage": "o", "raum": "kueche", "punkte": -2}, {}
+    ) == ("a.b an → „o“ ist kueche: -2 Punkte")
+    assert unterschied({"gruppe": None}, {"gruppe": "g"}) == "Gruppe – → g"

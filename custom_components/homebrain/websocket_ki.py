@@ -363,7 +363,9 @@ def _entwurf(hass: HomeAssistant, e: Any, text: str) -> dict[str, Any]:
         _LOGGER.warning("Antwort der KI nicht lesbar (%d Zeichen): %.300s … %s", len(text), text, text[-200:])
         raise
     grundlage = basis or e.runtime_data.kern.regelwerk.to_dict()
-    ergebnis = baue_entwurf(grundlage, antwort, s, abgeschnitten=abgeschnitten)
+    # Namen der Entitäten nur für den Klartext im Haus; an die KI geht davon nichts
+    namen = {st.entity_id: st.name for st in hass.states.async_all()}
+    ergebnis = baue_entwurf(grundlage, antwort, s, abgeschnitten=abgeschnitten, namen=namen)
     if abgeschnitten or ergebnis["fehler"]:
         _LOGGER.warning(
             "Vorschlag der KI: %d Zeichen, abgeschnitten=%s, %d angenommen, %d Fehler: %s",

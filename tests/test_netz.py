@@ -134,6 +134,11 @@ def test_kreis_wird_abgelehnt():
     )
     fehler = Regelwerk.from_dict(daten).validate()
     assert any("Kreis" in f for f in fehler)
+    # Der genaue Weg steht in der Meldung, damit man weiß, welche Verbindung weg muss
+    kreis = next(f for f in fehler if "Kreis" in f)
+    assert "frage aufbruch → frage draussen → frage aufbruch" in kreis or (
+        "frage draussen → frage aufbruch → frage draussen" in kreis
+    )
 
 
 def test_falsche_verweise():
@@ -272,3 +277,50 @@ def test_warnung_doppelzaehlung():
     # gemeinsame Gruppe: keine Warnung mehr
     daten["hinweise"][0]["gruppe"] = daten["hinweise"][-1]["gruppe"] = "tuer"
     assert not any("'h_tuer'" in x and "'h_tuer_a'" in x for x in Regelwerk.from_dict(daten).warnungen())
+
+
+def test_keine_warnung_wenn_kanten_nie_zugleich_zaehlen():
+    daten = _netz()
+    daten["hinweise"] += [
+        {
+            "id": "h_da",
+            "frage": "draussen",
+            "quelle": "device_tracker.tel",
+            "punkte": -2,
+            "bedingung": {"art": "zustand_ist", "wert": "home"},
+        },
+        {
+            "id": "h_weg",
+            "frage": "draussen",
+            "quelle": "device_tracker.tel",
+            "punkte": 2,
+            "bedingung": {"art": "zustand_nicht", "wert": "home"},
+        },
+        {
+            "id": "h_zaehl_a",
+            "frage": "draussen",
+            "quelle": "sensor.zahl",
+            "punkte": 1,
+            "bedingung": {"art": "zahl_ueber", "wert": 1},
+            "nur_wenn": [{"quelle": "schluss.aufbruch", "bedingung": {"art": "zahl_unter", "wert": 40}}],
+        },
+        {
+            "id": "h_zaehl_b",
+            "frage": "draussen",
+            "quelle": "sensor.zahl",
+            "punkte": 1,
+            "bedingung": {"art": "zahl_ueber", "wert": 2},
+            "nur_wenn": [{"quelle": "schluss.aufbruch", "bedingung": {"art": "zahl_ueber", "wert": 60}}],
+        },
+        {
+            "id": "h_zaehl_c",
+            "frage": "draussen",
+            "quelle": "sensor.zahl",
+            "punkte": 1,
+            "bedingung": {"art": "zahl_ueber", "wert": 3},
+        },
+    ]
+    w = Regelwerk.from_dict(daten).warnungen()
+    assert not any("'h_da'" in x and "'h_weg'" in x for x in w)
+    assert not any("'h_zaehl_a'" in x and "'h_zaehl_b'" in x for x in w)
+    assert any("'h_zaehl_a'" in x and "'h_zaehl_c'" in x for x in w)  # das zählt wirklich doppelt

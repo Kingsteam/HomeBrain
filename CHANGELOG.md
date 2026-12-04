@@ -7,9 +7,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 - **Eigene Schlüssel für Ort-Hinweise.** Hinweise und Ort-Hinweise bekamen für die KI dieselbe Schlüsselart. Vergab die KI für eine neue Kante einen Schlüssel, den es als Ort-Hinweis schon gab, landete die neue Kante auf dem alten Eintrag; danach meldete jede Runde „Kennung doppelt“. Ort-Hinweise haben jetzt eigene Schlüssel.
 - **Doppelte Kennung bei neuen Kanten.** Gehört eine Kennung schon einem anderen Eintrag, bekommt eine neue Kante, ein Anker oder eine Gewohnheit von selbst eine freie Kennung. Bei neuen Knoten nennt der Fehler klar, was zu tun ist.
 - **Warnung „zählt doppelt“ nur noch, wo es stimmt.** Verglichen wird, was eine Kante selbst liest (Sensor, durch Merkmale hindurch). Eine andere Antwort (Frage, Ort, Gedächtnis) zählt als eigene Beobachtung; was unter ihr liegt, wird nicht mehr verfolgt. Bisher meldete ein größeres Netz Hunderte Paare.
+- **Gegensätze sind keine Doppelzählung.** Zwei Kanten, die nie zugleich zählen können („Telefon daheim“ und „Telefon weg“, Zähler mit sich ausschließenden Voraussetzungen), werden nicht mehr gemeldet; einfache Merkmale werden dabei durchschaut. In einem echten Netz sanken die Warnungen von 55 auf 3.
+- **Kreis im Netz nennt den Weg.** Statt aller betroffenen Knoten steht der genaue Kreis da („frage a → frage b → frage a“) und dass eine Verbindung darauf weg muss.
 ### Geändert: KI-Dialog baut statt zu fragen
 - **Selbst nachbessern.** Hat ein Vorschlag Fehler, geht er von selbst bis zu zweimal mit genau diesen Fehlern an die KI zurück (`nachgebessert` in der Antwort von `homebrain/ki/senden`). Der Bewohner sieht den besten Stand mit allen Änderungen und der ersten Erklärung.
 - **Neue Anleitung für die KI.** Bauen statt fragen: Annahmen in der Erklärung nennen, Rückfragen nur, wenn wirklich nichts geht. Neue Kennungen sprechend, nie in Schlüsselform. Regeln für Zähler (Personen zählen: Schwelle statt Summe, eine Kante je Raum, Tiere vorsichtig).
+- **Änderungen in Klartext.** Unter einem Vorschlag steht je Änderung, was sie im Netz tut, mit den Namen aus Home Assistant: „„Radar Küche“ über 2 → „Gäste im Haus“: +3 Punkte, nur wenn …“; bei Änderungen, was vorher und nachher galt. Die Namen bleiben im Haus.
 - **Doppelte Kanten gruppiert.** Neue Kanten der KI, die denselben Sensor in dieselbe Frage lesen, kommen von selbst in eine gemeinsame Gruppe. Warnungen unter einem Vorschlag betreffen nur noch, was er berührt; lange Listen sind eingeklappt.
 
 ## [0.11.0] - 2026-12-03

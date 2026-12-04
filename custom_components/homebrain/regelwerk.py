@@ -50,6 +50,46 @@ _UHR = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _EIGEN = "homebrain_"  # Präfix der eigenen Entitäten (Fragen, Ortsfragen)
 
 
+def _paare(bedingte: Any) -> list[tuple[str, Any]]:
+    return [(b.quelle, b.bedingung) for b in bedingte]
+
+
+def _schliessen_aus(a: Any, b: Any) -> bool:
+    """Können zwei Bedingungen auf dieselbe Quelle nie zugleich wahr sein?"""
+    if a.attribut != b.attribut:
+        return False
+    arten = {a.art, b.art}
+    if arten == {"zustand_ist"}:
+        return str(a.wert) != str(b.wert)
+    if arten == {"zustand_ist", "zustand_nicht"}:
+        return str(a.wert) == str(b.wert)
+    if arten == {"zahl_ueber", "zahl_unter"} and a.unschaerfe == b.unschaerfe == 0:
+        ueber, unter = (a, b) if a.art == "zahl_ueber" else (b, a)
+        try:
+            return float(unter.wert) <= float(ueber.wert)
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
+def _nie_zugleich(a: list[tuple[str, Any]], b: list[tuple[str, Any]]) -> bool:
+    """Gibt es eine Quelle, deren Bedingungen in a und b sich ausschließen?"""
+    return any(qa == qb and _schliessen_aus(ba, bb) for qa, ba in a for qb, bb in b)
+
+
+def _kreis(abh: dict[Any, set[Any]], rest: list[Any]) -> list[Any]:
+    """Einen Kreis unter den nicht rechenbaren Knoten finden: [a, b, …, a] (a hängt von b ab …)."""
+    offen = set(rest)
+    weg: list[Any] = []
+    n = rest[0]
+    while n not in weg:
+        weg.append(n)
+        n = next(iter(sorted(abh[n] & offen)), None)
+        if n is None:  # hängt nur an anderem Kreis: kommt nicht vor, rest ist sonst leer
+            return weg
+    return [*weg[weg.index(n) :], n]
+
+
 def verweis(quelle: str) -> tuple[str, str]:
     """Worauf eine Quelle zeigt: („entitaet“, entity_id), („merkmal“, id) oder („schluss“, id)."""
     domaene, _, rest = quelle.partition(".")
@@ -747,8 +787,11 @@ class Regelwerk:
         while rest:
             bereit = next((n for n in rest if abh[n] <= erledigt), None)
             if bereit is None:
-                kreis = ", ".join(f"{a} {i}" for a, i in rest)
-                return fertig, [f"Kreis im Netz (ein Knoten hängt über Umwege von sich selbst ab): {kreis}"]
+                kreis = " → ".join(f"{a} {i}" for a, i in _kreis(abh, rest))
+                return fertig, [
+                    f"Kreis im Netz (ein Knoten hängt über Umwege von sich selbst ab): {kreis}. "
+                    "Eine der Verbindungen auf diesem Weg muss weg."
+                ]
             fertig.append(bereit)
             erledigt.add(bereit)
             rest.remove(bereit)
@@ -780,34 +823,66 @@ class Regelwerk:
         quellen = [q for n, _w, q, _b in self.kanten() if n == ziel]
         return frozenset().union(*(self._grund(q, _besucht | {quelle}) for q in quellen))
 
+    def _liest(self, quelle: str, bedingung: Bedingung) -> tuple[str, Bedingung]:
+        """Quelle und Bedingung, die eine Kante wirklich prüft: Ein einfaches Merkmal („Telefon daheim“)
+        wird durch seine eigene Bedingung ersetzt, damit Gegensätze dahinter erkennbar sind."""
+        art, kennung = verweis(quelle)
+        m = self.merkmal(kennung) if art == VERWEIS_MERKMAL else None
+        if (
+            m is not None
+            and m.art == "bedingung"
+            and m.quelle
+            and bedingung.art == "zustand_ist"
+            and str(bedingung.wert) == "on"
+        ):
+            return m.quelle, m.bedingung
+        return quelle, bedingung
+
     def doppelte(self) -> list[tuple[tuple[str, str], tuple[str, str], frozenset[str]]]:
         """Paare von Kanten, die dieselbe Beobachtung zweimal zählen: ((art, id), (art, id), gemeinsam).
 
         Zwei Kanten in denselben Knoten (bei Ortsfragen: in denselben Raum), die
         auf derselben Beobachtung beruhen, ohne gemeinsame `gruppe`.
 
+        Zwei Kanten, die nie zugleich zählen können (etwa „Telefon daheim“ und „Telefon weg“, oder mit
+        Voraussetzungen, die sich ausschließen), sind keine Doppelzählung.
+
         Verglichen wird nur, was eine Kante selbst liest: die Entität oder, durch
         Merkmale hindurch, deren Entitäten. Fragen, Ortsfragen und Zustände sind
         eigene Schlüsse und zählen als eine Beobachtung für sich; was unter ihnen
         liegt, wird nicht verfolgt (sonst meldet jedes größere Netz Hunderte Paare).
         """
-        stapel: dict[tuple[str, ...], list[tuple[tuple[str, str], str | None, frozenset[str]]]] = {}
+        stapel: dict[tuple[str, ...], list[Any]] = {}
         for h in self.hinweise:
             if h.aktiv:
                 stapel.setdefault(("frage", h.frage), []).append(
-                    (("hinweis", h.id), h.gruppe, self._grund(h.quelle))
+                    (
+                        ("hinweis", h.id),
+                        h.gruppe,
+                        self._grund(h.quelle),
+                        [self._liest(h.quelle, h.bedingung), *_paare(h.nur_wenn)],
+                    )
                 )
         for oh in self.orthinweise:
             if oh.aktiv:
                 stapel.setdefault(("ortsfrage", oh.ortsfrage, oh.raum), []).append(
-                    (("orthinweis", oh.id), oh.gruppe, self._grund(oh.quelle))
+                    (
+                        ("orthinweis", oh.id),
+                        oh.gruppe,
+                        self._grund(oh.quelle),
+                        [self._liest(oh.quelle, oh.bedingung), *_paare(oh.auch)],
+                    )
                 )
         aus = []
         for liste in stapel.values():
-            for i, (a, gruppe_a, w_a) in enumerate(liste):
-                for b, gruppe_b, w_b in liste[i + 1 :]:
+            for i, (a, gruppe_a, w_a, bed_a) in enumerate(liste):
+                for b, gruppe_b, w_b, bed_b in liste[i + 1 :]:
                     gemeinsam = w_a & w_b
-                    if gemeinsam and not (gruppe_a and gruppe_a == gruppe_b):
+                    if (
+                        gemeinsam
+                        and not (gruppe_a and gruppe_a == gruppe_b)
+                        and not _nie_zugleich(bed_a, bed_b)
+                    ):
                         aus.append((a, b, gemeinsam))
         return aus
 

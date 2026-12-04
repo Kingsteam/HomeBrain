@@ -14,6 +14,7 @@ from typing import Any
 
 from . import aenderungen as ae
 from .anonym import Schluessel
+from .klartext import klartext
 from .regelwerk import Regelwerk
 
 ANLEITUNG = """Du hilfst, ein Schlussnetz für ein Smart Home zu bauen und zu verbessern. Das Netz
@@ -320,7 +321,12 @@ def _art(roh: Any) -> str:
 
 
 def baue_entwurf(
-    regelwerk: dict[str, Any], antwort: dict[str, Any], schluessel: Schluessel, *, abgeschnitten: bool = False
+    regelwerk: dict[str, Any],
+    antwort: dict[str, Any],
+    schluessel: Schluessel,
+    *,
+    abgeschnitten: bool = False,
+    namen: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Antwort der KI entschlüsseln und auf eine Kopie des Regelwerks anwenden.
 
@@ -434,6 +440,7 @@ def baue_entwurf(
     warnungen: list[str] = []
     if aenderungen:
         entwurf = _gruppiere_neue(entwurf, aenderungen)
+        klartext(aenderungen, regelwerk, entwurf, namen)
         rw = Regelwerk.from_dict(entwurf)
         pruefung = rw.validate()
         fehler.extend(pruefung)
