@@ -174,15 +174,23 @@ class Wache:
             ):
                 text = f"Nur {t['treffer']} von {t['anzahl']} sicheren Momenten richtig"
                 merke("trifft_selten", kennung, name, text, 0, True)
+        # Ein ausgefallener Sensor ist nur dann ein Problem, wenn das Netz ihn nicht ersetzen kann: Dafür ist
+        # es da. Laut gemeldet wird er erst, wenn gerade eine Antwort ohne Daten dasteht; sonst steht er nur
+        # leise in der Liste.
+        ohne_daten = any(
+            a.get("daten_ok") is False or a.get("antwort") == ORT_UNBEKANNT for a in antworten.values()
+        )
         for q in gesundheit:
             if q.get("verfuegbar") is False:
                 merke(
                     "quelle_aus",
                     str(q["quelle"]),
                     str(q["quelle"]),
-                    "Quelle nicht verfügbar",
+                    "Quelle nicht verfügbar, eine Antwort hat dadurch zu wenige Daten"
+                    if ohne_daten
+                    else "Quelle nicht verfügbar; andere Sensoren springen ein",
                     QUELLE_AUS_MIN,
-                    True,
+                    ohne_daten,
                 )
 
         beendet = [ep for kennung, ep in self.episoden.items() if kennung not in gefunden]

@@ -131,10 +131,14 @@ def test_flattern_quelle_aus_und_selten_richtig_sind_massiv():
     aus = [{"quelle": "sensor.test", "verfuegbar": False}]
     w.pruefe(minuten(0), {}, {}, aus, {"f": {"anzahl": 10, "treffer": 4}})
     w.pruefe(minuten(31), {}, {"f": frage()}, aus, {"f": {"anzahl": 10, "treffer": 4}})
-    assert {x.id for x in w.episoden.values() if x.faellig and x.massiv} == {
-        "quelle_aus:sensor.test",
-        "trifft_selten:f",
-    }
+    # Alle Antworten haben Daten: Der Ausfall ist ersetzt, also nicht laut
+    assert {x.id for x in w.episoden.values() if x.faellig and x.massiv} == {"trifft_selten:f"}
+    assert "andere Sensoren springen ein" in w.episoden["quelle_aus:sensor.test"].text
+    # Fehlen einer Antwort die Daten, wird der Ausfall laut gemeldet
+    w = Wache()
+    w.pruefe(minuten(0), {}, {"f": frage(daten_ok=False)}, aus, {})
+    w.pruefe(minuten(31), {}, {"f": frage(daten_ok=False)}, aus, {})
+    assert w.episoden["quelle_aus:sensor.test"].massiv
 
 
 def test_nachfragen_nur_einmal_nur_wenn_eingeschaltet_und_nicht_in_der_ruhezeit():
