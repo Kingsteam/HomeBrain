@@ -21,7 +21,7 @@ Merkmale, Fragen und Ortsfragen sind **Knoten**; jede Quelle ist eine **gewichte
 - Fragen geben über `schluss.` ihre **Evidenz** weiter: p = σ(punkte − startwert), nicht die angezeigte Wahrscheinlichkeit (sonst zählt die Grundannahme doppelt). Ausnahme: `zahl_ueber`/`zahl_unter` vergleichen die angezeigte Wahrscheinlichkeit. Ortsfragen geben ihren Anteil je Raum weiter.
 - Ketten dämpfen: Ein Knoten gibt höchstens sein Kantengewicht weiter, nie mehr.
 - Gruppen: je Gruppe nur der betragsmäßig stärkste Beitrag. `warnungen()` meldet Kanten in denselben Knoten, die auf derselben Entität beruhen.
-- Merkmale: `bedingung` (+`nachwirkung_s`), `mindestens` (k von n in `innerhalb_s`), `zaehler` (n-mal in `innerhalb_s`). Gedächtnis nur im Speicher.
+- Merkmale: `bedingung` (+`nachwirkung_s`), `mindestens` (k von n in `innerhalb_s`), `zaehler` (n-mal in `innerhalb_s`). Das Gedächtnis übersteht einen Neustart (`sicherung.py`, ab 0.12).
 - Reihenfolge: topologisch, bei Gleichstand Merkmale, Fragen, Ortsfragen in Listenreihenfolge; Kreise lehnt `validate()` ab.
 - Geplant: Muster (Abläufe mit Schritten und Zeitfenstern, 0.6), Zustände mit erlaubten Wegen und verborgenen Ursachen (0.7), Lernen der Gewichte und Wege (0.8).
 

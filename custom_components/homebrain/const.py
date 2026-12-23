@@ -75,7 +75,7 @@ ATTR_NACH: Final = "nach_id"
 # Schlussnetz (ab 0.5): Merkmale und Verweise auf andere Knoten
 MAX_MERKMALE: Final = 200
 MERKMAL_ARTEN: Final = ("bedingung", "mindestens", "zaehler", "folge", "uhrzeit")
-NACHWIRKUNG_MAX_S: Final = 86400  # so lange darf ein Merkmal nachwirken
+NACHWIRKUNG_MAX_S: Final = 7 * 86400  # so lange darf ein Merkmal nachwirken
 MAX_ZAEHLER: Final = 200  # höchstens so viele Ereignisse merkt sich ein Zähler
 # Statt einer Entität darf eine Quelle auf einen anderen Knoten zeigen:
 # „merkmal.<id>“ (Ja/Nein) oder „schluss.<frage oder ortsfrage>“ (Wahrscheinlichkeit).
@@ -94,6 +94,16 @@ MAX_GEWOHNHEITEN: Final = 100
 TAGTYPEN: Final = ("alle", "werktag", "wochenende")
 STORE_KEY_PRUEFPUNKTE: Final = "homebrain.pruefpunkte"
 MAX_PRUEFPUNKTE: Final = 2000
+
+# Stand des Netzes über einen Neustart behalten (ab 0.12)
+STORE_KEY_STAND: Final = "homebrain.stand"
+STAND_FORMAT: Final = 1
+STAND_TAKT_S: Final = 300  # so oft wird im Betrieb gesichert (dazu beim Beenden)
+STAND_MAX_S: Final = 7 * 86400  # älter: verwerfen
+AUSZEIT_KURZ_S: Final = 3600  # bis hierher gelten auch die angezeigten Antworten weiter
+# Nach dem Start: so lange wartet eine Antwort höchstens auf Quellen, die noch nicht da sind
+HALTEN_MAX_S: Final = 600  # während Home Assistant noch hochfährt
+HALTEN_NACH_START_S: Final = 30  # ab „Home Assistant ist gestartet“
 
 # Verlauf der Änderungen am Regelwerk (ab 0.3)
 STORE_KEY_VERLAUF: Final = "homebrain.verlauf"

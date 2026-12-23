@@ -33,7 +33,7 @@ Neben Ja/Nein-Fragen kennt das Regelwerk **Ortsfragen**, z. B. „In welchem Rau
 So rechnet HomeBrain:
 - Jeder Raum hat eine **Belegt-Quelle** (z. B. ein Präsenzsensor). Belegt gibt Punkte, frei nur wenig Minuspunkte (Schlafende sieht ein Radar oft nicht).
 - **Hinweise je Raum** (z. B. Kamera sieht Person/Tier) geben Punkte. Mit Zusatzbedingungen (`auch`) zählt ein Hinweis nur in bestimmten Lagen, z. B. „Raum belegt, während Person A im Bett liegt“.
-- **Gedächtnis:** Wer zuletzt in einem Raum gesehen wurde, bleibt dort, bis ein anderer Raum deutlich mehr spricht. Das verblasst mit der Halbwertszeit der Ortsfrage. Nach einem Neustart gilt der zuletzt angezeigte Raum.
+- **Gedächtnis:** Wer zuletzt in einem Raum gesehen wurde, bleibt dort, bis ein anderer Raum deutlich mehr spricht. Das verblasst mit der Halbwertszeit der Ortsfrage. Nach einem Neustart macht es dort weiter, wo es war.
 - **Ausschluss:** Ist ein anderes Wesen (frühere Ortsfrage) sicher in einem Raum und meldet dessen Belegt-Quelle im Attribut `personen` höchstens 1, gibt der Raum hier Minuspunkte. Eine „außer“-Bedingung (z. B. Besuch da) hebt das auf.
 - **Raumwechsel:** Meldet eine Quelle „von A nach B“ (Ereignis mit `von_id`, `nach_id`), zieht das Gedächtnis von A nach B mit.
 - **Weg:** Trifft eine Weg-Bedingung zu (z. B. Telefon nicht daheim), ist die Antwort `weg`.
@@ -76,6 +76,9 @@ So verknüpfst du von Hand:
 3. „Prüfen“ rechnet die letzten 7 Tage mit der Änderung nach, „Übernehmen“ speichert. Jede Änderung lässt sich unter „Verlauf“ zurücknehmen. „Kante entfernen“ fragt einmal nach.
 
 Größere Umbauten (neue Knoten, mehrere Voraussetzungen) gehen über den KI-Dialog oder das Regelwerk als Datei.
+
+## Neustart (ab 0.12)
+HomeBrain sichert seinen Stand alle 5 Minuten und beim Beenden von Home Assistant und holt ihn beim Start zurück. Zeiten laufen dabei weiter. Bis alle Sensoren wieder da sind, gelten die Antworten von vorher (höchstens bis 30 Sekunden nach dem Start). Für eigene Automationen: Die Entitäten sind während des Neustarts kurz „nicht verfügbar“; ein Auslöser sollte deshalb `not_from: unavailable` haben.
 
 ## Gedächtnis: merken und loslassen (ab 0.10)
 Ein **Zustandsknoten** ist ein Gedächtnis. Er merkt sich einen Wert (zum Beispiel „daheim“), bis etwas dagegen spricht. Damit eine Erinnerung nicht ewig gilt, gibt es zwei Wege, sie loszulassen:

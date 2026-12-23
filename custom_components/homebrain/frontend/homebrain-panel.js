@@ -421,7 +421,8 @@ function vEditor(D, U, M, K) {
       ${regler('kosten_falsch_ja', 'Ein falsches Ja kostet', f.kosten_falsch_ja, 0, 10, 1, zz(f.kosten_falsch_ja))}
       ${regler('kosten_falsch_nein', 'Ein falsches Nein kostet', f.kosten_falsch_nein, 0, 10, 1, zz(f.kosten_falsch_nein))}
       <p class="klein" id="grenze-text">Ja ab ${esc(grenze)} %.</p>
-      ${zahlFeld('mindestdauer_s', 'Antwort wechselt erst, wenn sie so lange gilt', f.mindestdauer_s, 'Sekunden', 5)}
+      ${zahlFeld('mindestdauer_ja_s', 'Springt auf Ja, wenn es so lange gilt', f.mindestdauer_ja_s ?? f.mindestdauer_s, 'Sekunden', 1)}
+      ${zahlFeld('mindestdauer_s', 'Springt auf Nein, wenn es so lange gilt', f.mindestdauer_s, 'Sekunden', 5)}
       ${vgl}${SCHLUSS(U)}${verknFeld(M, K, n.id)}${json(n)}`;
   }
   if (art === 'zustand' && E) {
@@ -474,7 +475,7 @@ function entwurfAenderung(D, U) {
     return { art: 'hinweis', eintrag_id: E.id, felder, regelwerk: rw, grund: 'Panel: Kante geändert' };
   }
   if (E.typ === 'frage') {
-    const felder = { startwert: E.f.startwert, kosten_falsch_ja: E.f.kosten_falsch_ja, kosten_falsch_nein: E.f.kosten_falsch_nein, mindestdauer_s: E.f.mindestdauer_s };
+    const felder = { startwert: E.f.startwert, kosten_falsch_ja: E.f.kosten_falsch_ja, kosten_falsch_nein: E.f.kosten_falsch_nein, mindestdauer_s: E.f.mindestdauer_s, mindestdauer_ja_s: E.f.mindestdauer_ja_s ?? null };
     Object.assign((rw.fragen || []).find((h) => h.id === E.id) || {}, felder);
     return { art: 'frage', eintrag_id: E.id, felder, regelwerk: rw, grund: 'Panel: Frage geändert' };
   }
@@ -488,7 +489,7 @@ function waehle(D, U, typ, id) {
   if (typ === 'kante') { const h = M.L('hinweise').find((x) => x.id === id); if (h) U.entwurf = { typ, id, knoten: h.frage, f: { punkte: h.punkte, punkte_nein: h.punkte_nein || 0, gruppe: h.gruppe || '', aktiv: h.aktiv !== false, nw: nwKode(M, h) } }; if (h && h.bedingung && /^zahl_/.test(h.bedingung.art)) U.entwurf.f.unschaerfe = h.bedingung.unschaerfe || 0; }
   else if (typ === 'knoten') {
     const n = M.knoten(id);
-    if (n && M.art[id] === 'frage') U.entwurf = { typ: 'frage', id, knoten: id, f: { startwert: n.startwert || 0, kosten_falsch_ja: n.kosten_falsch_ja || 0, kosten_falsch_nein: n.kosten_falsch_nein || 0, mindestdauer_s: n.mindestdauer_s || 0 } };
+    if (n && M.art[id] === 'frage') U.entwurf = { typ: 'frage', id, knoten: id, f: { startwert: n.startwert || 0, kosten_falsch_ja: n.kosten_falsch_ja || 0, kosten_falsch_nein: n.kosten_falsch_nein || 0, mindestdauer_s: n.mindestdauer_s || 0, mindestdauer_ja_s: n.mindestdauer_ja_s ?? null } };
     else if (n && M.art[id] === 'zustand') U.entwurf = { typ: 'zustand', id, knoten: id, f: { beobachtungen: klon(n.beobachtungen || []) } };
   }
 }

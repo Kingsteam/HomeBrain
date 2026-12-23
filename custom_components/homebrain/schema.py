@@ -122,6 +122,7 @@ def regelwerk_schema() -> dict[str, Any]:
             "kippen_ja": _txt("ab dieser Wahrscheinlichkeit in % springt Nein auf Ja", type="number"),
             "kippen_nein": _txt("unter dieser Wahrscheinlichkeit in % springt Ja auf Nein", type="number"),
             "mindestdauer_s": {"type": "number", "minimum": 0, "maximum": MINDESTDAUER_MAX_S},
+            "mindestdauer_ja_s": {"type": ["number", "null"], "minimum": 0, "maximum": MINDESTDAUER_MAX_S},
             "vorgabe_ohne_daten": _txt("Antwort, wenn zu wenige Quellen verfügbar sind", type="boolean"),
             "mindest_hinweise": {"type": "integer", "minimum": 0},
             "aktiv": {"type": "boolean"},

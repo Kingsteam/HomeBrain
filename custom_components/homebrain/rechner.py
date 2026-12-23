@@ -10,13 +10,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from .const import (
     ATTR_NACH,
     ATTR_VON,
     GLEICHSTAND_ABSTAND,
+    HALTEN_MAX_S,
     ORT_UNBEKANNT,
     ORT_WEG,
     UNBEKANNT,
@@ -33,6 +34,7 @@ from .engine import (
 from .netz import MerkmalStand, Spur
 from .ort import Gedaechtnis, OrtBeitrag, OrtErgebnis, OrtZustand, RaumLage, rechne_ort
 from .regelwerk import Bedingt, Bedingung, Frage, Gewohnheit, Hinweis, Ortsfrage, Regelwerk, Zustand, verweis
+from .sicherung import lade
 from .zustand import ZustandFilter
 
 
@@ -58,8 +60,13 @@ def pruefe_bedingung(bedingung: Bedingung, state: Any, jetzt: datetime) -> tuple
     return (None if grad is None else grad >= 0.5), warten
 
 
-def grad_bedingung(bedingung: Bedingung, state: Any, jetzt: datetime) -> tuple[float | None, float | None]:
-    """Wie sehr trifft die Bedingung zu (0-1)? Nur unscharfe Zahlen-Vergleiche liefern Zwischenwerte."""
+def grad_bedingung(
+    bedingung: Bedingung, state: Any, jetzt: datetime, seit: datetime | None = None
+) -> tuple[float | None, float | None]:
+    """Wie sehr trifft die Bedingung zu (0-1)? Nur unscharfe Zahlen-Vergleiche liefern Zwischenwerte.
+
+    `seit`: der Zustand gilt schon länger, als `last_changed` sagt (nach einem Neustart).
+    """
     if state is None or str(state.state).lower() in UNBEKANNT:
         return None, None
     frist: float | None = None
@@ -68,13 +75,15 @@ def grad_bedingung(bedingung: Bedingung, state: Any, jetzt: datetime) -> tuple[f
         frist = bedingung.veraltet_nach_s - (jetzt - gemeldet).total_seconds()
         if frist <= 0:
             return None, None  # zu lange nichts gemeldet: weiß nicht
-    trifft, warten = _pruefe(bedingung, state, jetzt)
+    trifft, warten = _pruefe(bedingung, state, jetzt, seit)
     if frist is not None:
         warten = frist + 1.0 if warten is None else min(warten, frist + 1.0)
     return trifft, warten
 
 
-def _pruefe(bedingung: Bedingung, state: Any, jetzt: datetime) -> tuple[float | None, float | None]:
+def _pruefe(
+    bedingung: Bedingung, state: Any, jetzt: datetime, seit_alt: datetime | None = None
+) -> tuple[float | None, float | None]:
     if bedingung.attribut:
         wert = state.attributes.get(bedingung.attribut)
         if wert is None or str(wert).lower() in UNBEKANNT:
@@ -83,7 +92,7 @@ def _pruefe(bedingung: Bedingung, state: Any, jetzt: datetime) -> tuple[float | 
         geaendert = state.last_updated
     else:
         wert = state.state
-        geaendert = state.last_changed
+        geaendert = state.last_changed if seit_alt is None else min(seit_alt, state.last_changed)
     art = bedingung.art
     if art == "zustand_ist":
         grad = float(str(wert) == str(bedingung.wert))
@@ -252,6 +261,19 @@ class Netz:
         aktiv |= {("zustand", z.id) for z in regelwerk.zustaende if z.aktiv}
         # Rechenreihenfolge: jeder Knoten nach seinen Quellen (Kreise lehnt validate() ab)
         self._ordnung = [n for n in ordnung if n in aktiv]
+        kanten = regelwerk.kanten()
+        # Quellen, deren „seit wann“ zählt: Home Assistant vergisst es bei jedem Neustart
+        self.seit_quellen = {
+            q
+            for _n, _wo, q, b in kanten
+            if b.seit_mindestens_s > 0 and not b.attribut and verweis(q)[0] == "entitaet"
+        }
+        self.seit_alt: dict[str, tuple[str, datetime]] = {}
+        # Nach einem Neustart: Knoten mit übernommenem Stand warten kurz auf ihre Quellen
+        self._weiter: set[tuple[str, str]] = set()
+        self._wurzeln: dict[tuple[str, str], set[str]] = {}
+        self.fehlte: set[str] = set()  # diese Quellen fehlten schon beim Sichern
+        self.halten_bis: datetime | None = None
 
     @property
     def aktive_ortsfragen(self) -> list[Ortsfrage]:
@@ -261,8 +283,12 @@ class Netz:
     def aktive_fragen(self) -> list[Frage]:
         return [f for f in self.regelwerk.fragen if f.aktiv]
 
-    def starte(self, jetzt: datetime) -> float | None:
-        """Stand aller Knoten anlegen und das erste Mal rechnen (ohne Mindestdauer)."""
+    def starte(self, jetzt: datetime, gesichert: Any = None) -> float | None:
+        """Stand aller Knoten anlegen und das erste Mal rechnen (ohne Mindestdauer).
+
+        `gesichert`: Stand vor dem Neustart (sicherung.sichere). Knoten, die ihn übernehmen,
+        machen dort weiter, wo sie waren, statt neu zu beginnen.
+        """
         leer_frage = Ergebnis(0.0, 0.5, False, [])
         for frage in self.aktive_fragen:
             zustand = Antwortzustand(antwort=False, seit=jetzt)
@@ -284,7 +310,60 @@ class Netz:
         for a in self.regelwerk.anker:
             if a.aktiv:
                 self._anker[a.id] = Spur()
+        if gesichert:
+            self._weiter = lade(self, gesichert, jetzt)
+            if self._weiter:
+                self._wurzeln = self._wurzeln_je_knoten()
+                self.halten_bis = jetzt + timedelta(seconds=HALTEN_MAX_S)
         return self.rechne_alles(jetzt, start=True)
+
+    def _wurzeln_je_knoten(self) -> dict[tuple[str, str], set[str]]:
+        """Je Knoten alle Entitäten, von denen er abhängt (auch über andere Knoten)."""
+        aus: dict[tuple[str, str], set[str]] = {n: set() for n in self._ordnung}
+        je_knoten: dict[tuple[str, str], list[str]] = {}
+        for n, _wo, quelle, _b in self.regelwerk.kanten():
+            je_knoten.setdefault(n, []).append(quelle)
+        for n in self._ordnung:
+            for quelle in je_knoten.get(n, []):
+                art, ziel = verweis(quelle)
+                if art == "entitaet":
+                    aus[n].add(quelle)
+                    continue
+                for a in ("merkmal",) if art == "merkmal" else ("frage", "ortsfrage", "zustand"):
+                    aus[n] |= aus.get((a, ziel), set())
+            if n[0] == "ortsfrage":
+                aus[n] |= {r.belegt for r in self.regelwerk.raeume}
+        return aus
+
+    def _noch_nicht_da(self, jetzt: datetime) -> set[str]:
+        """Quellen, die vor dem Neustart da waren und noch fehlen (leer, sobald die Frist um ist)."""
+        if self.halten_bis is None:
+            return set()
+        fehlt: set[str] = set()
+        if jetzt < self.halten_bis:
+            for q in set().union(*(self._wurzeln.get(n, set()) for n in self._weiter)) - self.fehlte:
+                st = self.lese(q)
+                if st is None or str(st.state).lower() in UNBEKANNT:
+                    fehlt.add(q)
+        if not fehlt:
+            self.halten_bis = None
+        return fehlt
+
+    def seit_von(self, quelle: str, state: Any) -> datetime | None:
+        """Seit wann der Zustand schon vor dem Neustart galt (None = nichts bekannt)."""
+        alt = self.seit_alt.get(quelle)
+        if alt is None or state is None or str(state.state) != alt[0]:
+            return None
+        return alt[1]
+
+    def _seit_alt_pruefen(self) -> None:
+        """Hat sich eine Quelle seit dem Neustart wirklich geändert, gilt wieder ihre eigene Zeit."""
+        for quelle, (wert, _seit) in list(self.seit_alt.items()):
+            st = self.lese(quelle)
+            if st is None or str(st.state).lower() in UNBEKANNT:
+                continue
+            if str(st.state) != wert:
+                del self.seit_alt[quelle]
 
     def quellen(self) -> set[str]:
         """Alle Entitäten, auf die das Netz hören muss."""
@@ -297,7 +376,9 @@ class Netz:
         """Ein gemeldeter Weg von A nach B: wer zuletzt in A war, ist jetzt vermutlich in B."""
         if neu is None or str(neu.state).lower() in UNBEKANNT:
             return
-        if alt is not None and alt.state == neu.state:
+        if alt is None or str(alt.state).lower() == "unavailable":
+            return  # Quelle ist erst wieder da (Neustart): Das Ereignis ist alt
+        if alt.state == neu.state:
             return  # nur Attribute geändert, kein neues Ereignis
         von, nach = neu.attributes.get(ATTR_VON), neu.attributes.get(ATTR_NACH)
         if not von or nach not in self._raum_namen:
@@ -321,7 +402,8 @@ class Netz:
         """
         art, ziel = verweis(quelle)
         if art == "entitaet":
-            return grad_bedingung(bedingung, self.lese(quelle), jetzt)
+            st = self.lese(quelle)
+            return grad_bedingung(bedingung, st, jetzt, self.seit_von(quelle, st) if self.seit_alt else None)
         if art == "merkmal":
             m = self.merkmale.get(ziel)
             p = None if m is None or m.wert is None else float(m.wert)
@@ -373,8 +455,19 @@ class Netz:
         Gibt zurück, in wie vielen Sekunden spätestens neu zu rechnen ist (None = nur bei Änderung).
         """
         lage = self._lage() if self.orte else []
+        if self.seit_alt:
+            self._seit_alt_pruefen()
         naechste: float | None = self._pruefe_anker(jetzt, start)
+        fehlt = self._noch_nicht_da(jetzt)
+        if self.halten_bis is not None:
+            rest = max((self.halten_bis - jetzt).total_seconds(), 0.0)
+            naechste = rest if naechste is None else min(naechste, rest)
+        erster = start
         for art, kennung in self._ordnung:
+            weiter = (art, kennung) in self._weiter
+            if weiter and fehlt and self._wurzeln[(art, kennung)] & fehlt:
+                continue  # Quelle noch nicht zurück: Die Antwort von vor dem Neustart gilt weiter
+            start = erster and not weiter
             if art == "merkmal":
                 w = self._rechne_merkmal(self.merkmale[kennung], jetzt)
             elif art == "frage":

@@ -2,6 +2,19 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [0.12.0] - 2026-12-23
+### Neu: HomeBrain behält sein Gedächtnis über einen Neustart
+- **Alles bleibt.** Zustandsknoten, Merkmale (Nachwirkung, Zähler, begonnene Abläufe), der zuletzt gesehene Raum und die Antworten werden alle 5 Minuten und beim Beenden gesichert und beim Start zurückgeholt. Die Zeit während des Neustarts zählt mit. Das gilt auch, wenn das Regelwerk geändert wird.
+- **Keine falschen Wechsel beim Hochfahren.** Fehlt eine Quelle nach dem Start noch, gilt die Antwort von vorher, bis die Quelle da ist, höchstens bis 30 Sekunden nach dem Start von Home Assistant. Alle anderen Antworten reagieren sofort.
+- **„Seit mindestens …“ beginnt nicht von vorn**, solange die Quelle nach dem Neustart denselben Wert hat.
+- **Vorsicht bei alten Ständen.** Älter als 7 Tage: verworfen. Passt ein Knoten nicht mehr zum Regelwerk oder ist sein Eintrag beschädigt, beginnt nur dieser Knoten neu.
+- **Merkmale wirken bis zu 7 Tage nach** (bisher 24 Stunden).
+### Neu: „Ja“ schneller als „Nein“
+- Fragen haben `mindestdauer_ja_s`: eine eigene Wartezeit für den Wechsel auf Ja, auch im Panel. Ohne Angabe gilt wie bisher `mindestdauer_s` für beide Richtungen.
+### Behoben
+- Ein gemeldeter Raumwechsel von vor dem Neustart zählte beim Start noch einmal.
+- Ein erkannter Ablauf konnte nach „weiß nicht“ ein zweites Mal erkannt werden, obwohl er nicht neu begonnen hatte.
+
 ## [0.11.1] - 2026-12-03
 ### Behoben: KI-Dialog drehte sich im Kreis
 - **Eigene Schlüssel für Ort-Hinweise.** Hinweise und Ort-Hinweise bekamen für die KI dieselbe Schlüsselart. Vergab die KI für eine neue Kante einen Schlüssel, den es als Ort-Hinweis schon gab, landete die neue Kante auf dem alten Eintrag; danach meldete jede Runde „Kennung doppelt“. Ort-Hinweise haben jetzt eigene Schlüssel.

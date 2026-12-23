@@ -136,7 +136,7 @@ class MerkmalStand:
         alt = self.stufe and m.innerhalb_s > 0 and self.stufe_zeit is not None
         if alt and (jetzt - self.stufe_zeit).total_seconds() > m.innerhalb_s:  # type: ignore[operator]
             self.stufe = 0  # zu lange nichts: von vorn
-        if not teile[0]:
+        if teile[0] is False:  # „weiß nicht“ (Neustart, Funkloch) ist kein Ende
             self.neu_noetig = False
         while self.stufe < len(teile):
             i, spur = self.stufe, self.spuren[self.stufe]

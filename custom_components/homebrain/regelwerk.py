@@ -115,6 +115,7 @@ class Frage:
     kippen_ja: float = 60.0  # ab dieser Wahrscheinlichkeit (%) springt Nein auf Ja
     kippen_nein: float = 40.0  # unter dieser Wahrscheinlichkeit springt Ja auf Nein
     mindestdauer_s: float = 0.0  # so lange muss eine neue Antwort anliegen
+    mindestdauer_ja_s: float | None = None  # eigene Wartezeit für Nein → Ja (None = wie mindestdauer_s)
     vorgabe_ohne_daten: bool = False  # Antwort, wenn zu wenige Hinweise bekannt sind
     mindest_hinweise: int = 1  # ab so vielen bekannten Hinweisen gilt daten_ok
     aktiv: bool = True
@@ -122,6 +123,12 @@ class Frage:
     # Sind beide gesetzt, ergibt sich daraus die Kipp-Schwelle (statt kippen_ja/kippen_nein).
     kosten_falsch_ja: float = 0.0
     kosten_falsch_nein: float = 0.0
+
+    def wartezeit(self, ziel: bool) -> float:
+        """So lange muss die neue Antwort `ziel` anliegen, bevor sie gilt."""
+        if ziel and self.mindestdauer_ja_s is not None:
+            return self.mindestdauer_ja_s
+        return self.mindestdauer_s
 
     @property
     def grenze_ja(self) -> float:
@@ -149,6 +156,9 @@ class Frage:
             kippen_ja=float(data.get("kippen_ja", 60.0)),
             kippen_nein=float(data.get("kippen_nein", 40.0)),
             mindestdauer_s=float(data.get("mindestdauer_s", 0.0)),
+            mindestdauer_ja_s=(
+                None if data.get("mindestdauer_ja_s") is None else float(data["mindestdauer_ja_s"])
+            ),
             vorgabe_ohne_daten=bool(data.get("vorgabe_ohne_daten", False)),
             mindest_hinweise=int(data.get("mindest_hinweise", 1)),
             aktiv=bool(data.get("aktiv", True)),
@@ -922,6 +932,8 @@ class Regelwerk:
                 fehler.append(f"Frage {f.id!r}: Grenzen müssen 0 < kippen_nein <= kippen_ja < 100 sein")
             if not 0 <= f.mindestdauer_s <= MINDESTDAUER_MAX_S:
                 fehler.append(f"Frage {f.id!r}: mindestdauer_s außerhalb 0-{MINDESTDAUER_MAX_S}")
+            if not 0 <= f.wartezeit(True) <= MINDESTDAUER_MAX_S:
+                fehler.append(f"Frage {f.id!r}: mindestdauer_ja_s außerhalb 0-{MINDESTDAUER_MAX_S}")
             if f.mindest_hinweise < 0:
                 fehler.append(f"Frage {f.id!r}: mindest_hinweise darf nicht negativ sein")
             if not PUNKTE_MIN <= f.startwert <= PUNKTE_MAX:

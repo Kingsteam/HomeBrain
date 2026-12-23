@@ -65,9 +65,12 @@ class Ergebnis:
     wahrscheinlichkeit: float
     daten_ok: bool
     beitraege: list[Beitrag]
+    grund_fest: str | None = None  # nach einem Neustart: der gesicherte Grund, bis neu gerechnet ist
 
     def grund(self, frage: Frage, antwort: bool) -> str:
         """Klartext: die stärksten Hinweise in Richtung der Antwort."""
+        if self.grund_fest is not None:
+            return self.grund_fest
         if not self.daten_ok:
             fehlend = [
                 b.hinweis.name for b in self.beitraege if b.trifft_zu is None and b.ist_daten and not b.ruht
@@ -132,7 +135,7 @@ class Antwortzustand:
             self.kandidat = ziel
             self.kandidat_seit = jetzt
         assert self.kandidat_seit is not None
-        if (jetzt - self.kandidat_seit).total_seconds() >= frage.mindestdauer_s:
+        if (jetzt - self.kandidat_seit).total_seconds() >= frage.wartezeit(ziel):
             self.antwort = ziel
             self.seit = jetzt
             self.kandidat = None
@@ -144,7 +147,7 @@ class Antwortzustand:
         """Sekunden, bis ein wartender Kandidat seine Mindestdauer erreicht."""
         if self.kandidat is None or self.kandidat_seit is None:
             return None
-        rest = frage.mindestdauer_s - (jetzt - self.kandidat_seit).total_seconds()
+        rest = frage.wartezeit(self.kandidat) - (jetzt - self.kandidat_seit).total_seconds()
         return max(rest, 0.0)
 
     @staticmethod

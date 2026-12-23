@@ -14,11 +14,13 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
 )
+from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
-from .const import ORT_TAKT_S, SIGNAL_FRAGE
+from .const import HALTEN_NACH_START_S, ORT_TAKT_S, SIGNAL_FRAGE
 from .rechner import FragenStand, Netz, OrtStand, pruefe_bedingung, richtung
 from .regelwerk import Regelwerk
+from .sicherung import sichere
 
 __all__ = ["FragenStand", "HomeBrainKern", "OrtStand", "pruefe_bedingung", "richtung"]
 
@@ -38,9 +40,11 @@ class HomeBrainKern(Netz):
         self._gesendet: dict[str, Any] = {}
 
     @callback
-    def async_start(self) -> None:
-        """Erste Rechnung und Quellen abonnieren."""
-        self._nach_rechnung(self.starte(dt_util.utcnow()))
+    def async_start(self, gesichert: dict[str, Any] | None = None) -> None:
+        """Erste Rechnung (mit dem Stand von vor dem Neustart) und Quellen abonnieren."""
+        self._nach_rechnung(self.starte(dt_util.utcnow(), gesichert))
+        if self.halten_bis is not None:
+            self._abmelden.append(async_at_started(self.hass, self._ist_gestartet))
         if self.orte or self.zustaende:
             self._abmelden.append(
                 async_track_time_interval(self.hass, self._takt, timedelta(seconds=ORT_TAKT_S))
@@ -63,6 +67,18 @@ class HomeBrainKern(Netz):
         if self.orte and event.data["entity_id"] in self.regelwerk.raumwechsel:
             self.raumwechsel(event.data.get("old_state"), event.data.get("new_state"), dt_util.utcnow())
         self.async_alles_neu_rechnen()
+
+    @callback
+    def _ist_gestartet(self, _hass: HomeAssistant) -> None:
+        """Ab jetzt nur noch kurz auf Quellen warten, die noch fehlen."""
+        if self.halten_bis is not None:
+            frist = dt_util.utcnow() + timedelta(seconds=HALTEN_NACH_START_S)
+            self.halten_bis = min(self.halten_bis, frist)
+            self.async_alles_neu_rechnen()
+
+    def stand_sichern(self) -> dict[str, Any]:
+        """Der ganze Stand für die Datei, die den Neustart übersteht."""
+        return sichere(self, dt_util.utcnow())
 
     @callback
     def _takt(self, _now: datetime) -> None:

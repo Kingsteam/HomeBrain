@@ -29,6 +29,7 @@ _FELDER = {
     "aktiv": "aktiv",
     "startwert": "Startwert",
     "mindestdauer_s": "Mindestdauer (s)",
+    "mindestdauer_ja_s": "Mindestdauer für Ja (s)",
     "kippen_ja": "Ja ab %",
     "kippen_nein": "Nein unter %",
     "name": "Name",
